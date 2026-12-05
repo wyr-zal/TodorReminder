@@ -153,10 +153,10 @@ func (h *Handler) sessionStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respondJSON(w, http.StatusOK, map[string]any{
-		"enabled":              h.enabled,
-		"authenticated":        h.authenticated(r),
-		"note":                 h.disabledNote,
-		"localAttachmentDir":   h.localAttachmentDir,
+		"enabled":            h.enabled,
+		"authenticated":      h.authenticate(w, r),
+		"note":               h.disabledNote,
+		"localAttachmentDir": h.localAttachmentDir,
 	})
 }
 
@@ -215,7 +215,7 @@ func (h *Handler) proxy(w http.ResponseWriter, r *http.Request) {
 		respondJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "web_disabled", "message": h.disabledNote})
 		return
 	}
-	if !h.authenticated(r) {
+	if !h.authenticate(w, r) {
 		respondJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated", "message": "请先登录。"})
 		return
 	}

@@ -15,11 +15,15 @@ import (
 	"time"
 )
 
+// sessionLifetime 是会话总有效期；使用满 sessionRenewAfter 之后，每次访问都会
+// 重新签发 Cookie 把到期时间推回 sessionLifetime，形成「30 天不访问才过期」的
+// 滑动会话，活跃用户不需要反复输入口令。
 const (
 	passwordIterations = 210_000
 	passwordKeyLength  = 32
 	sessionCookieName  = "fm_web_session"
-	sessionLifetime    = 7 * 24 * time.Hour
+	sessionLifetime    = 30 * 24 * time.Hour
+	sessionRenewAfter  = 24 * time.Hour
 	maxLoginFailures   = 8
 	loginFailWindow    = 10 * time.Minute
 )
@@ -122,39 +126,51 @@ func (s sessionSigner) sign(payload string) string {
 }
 
 func (s sessionSigner) issue(now time.Time) string {
+	return s.issueWithLifetime(now, sessionLifetime)
+}
+
+func (s sessionSigner) issueWithLifetime(now time.Time, lifetime time.Duration) string {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return ""
 	}
-	payload := "v1|" + strconv.FormatInt(now.Add(sessionLifetime).Unix(), 10) + "|" +
+	payload := "v1|" + strconv.FormatInt(now.Add(lifetime).Unix(), 10) + "|" +
 		base64.RawURLEncoding.EncodeToString(buf)
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + s.sign(payload)
 }
 
-func (s sessionSigner) valid(value string, now time.Time) bool {
+// expiresAt verifies the signature and returns the session expiry time.
+func (s sessionSigner) expiresAt(value string) (time.Time, bool) {
 	encoded, signature, ok := strings.Cut(value, ".")
 	if !ok {
-		return false
+		return time.Time{}, false
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return false
+		return time.Time{}, false
 	}
 	if !hmac.Equal([]byte(s.sign(string(payload))), []byte(signature)) {
-		return false
+		return time.Time{}, false
 	}
 	parts := strings.Split(string(payload), "|")
 	if len(parts) != 3 || parts[0] != "v1" {
-		return false
+		return time.Time{}, false
 	}
 	expires, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil {
-		return false
+		return time.Time{}, false
 	}
-	return now.Before(time.Unix(expires, 0))
+	return time.Unix(expires, 0), true
 }
 
-func (h *Handler) authenticated(r *http.Request) bool {
+func (s sessionSigner) valid(value string, now time.Time) bool {
+	expires, ok := s.expiresAt(value)
+	return ok && now.Before(expires)
+}
+
+// authenticate 校验会话，并在剩余有效期不足 sessionLifetime-sessionRenewAfter
+// 时重新签发 Cookie，实现「只要在有效期内用过就顺延 30 天」的滑动续期。
+func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) bool {
 	if !h.enabled {
 		return false
 	}
@@ -162,7 +178,15 @@ func (h *Handler) authenticated(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return h.signer.valid(cookie.Value, time.Now())
+	now := time.Now()
+	expires, ok := h.signer.expiresAt(cookie.Value)
+	if !ok || !now.Before(expires) {
+		return false
+	}
+	if expires.Sub(now) < sessionLifetime-sessionRenewAfter {
+		h.setSessionCookie(w, r)
+	}
+	return true
 }
 
 func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request) bool {

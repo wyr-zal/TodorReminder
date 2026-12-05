@@ -114,7 +114,7 @@ func TestSessionSigner(t *testing.T) {
 	if value == "" || !signer.valid(value, now) {
 		t.Fatal("fresh session rejected")
 	}
-	if signer.valid(value, now.Add(8*24*time.Hour)) {
+	if signer.valid(value, now.Add(sessionLifetime+time.Hour)) {
 		t.Fatal("expired session accepted")
 	}
 	if signer.valid(value+"x", now) {
@@ -127,6 +127,55 @@ func TestSessionSigner(t *testing.T) {
 	if _, err := newSessionSigner("short"); err == nil {
 		t.Fatal("short key accepted")
 	}
+	if sessionLifetime != 30*24*time.Hour {
+		t.Fatalf("sessionLifetime = %v, want 30 days", sessionLifetime)
+	}
+}
+
+func TestSessionSlidesForwardOnUse(t *testing.T) {
+	handler := New(testConfig(t), stubAPI())
+	now := time.Now()
+
+	// 剩余不足 24 小时：应续期到完整 30 天。
+	nearExpiry := &http.Cookie{Name: sessionCookieName, Value: handler.signer.issueWithLifetime(now, 2*time.Hour)}
+	rec := do(handler, http.MethodGet, "/web/session", "", nil, nearExpiry)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authenticated":true`) {
+		t.Fatalf("session status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	renewed := findSessionCookie(rec)
+	if renewed == nil {
+		t.Fatal("near-expiry session was not renewed")
+	}
+	expires, ok := handler.signer.expiresAt(renewed.Value)
+	if !ok || expires.Before(now.Add(29*24*time.Hour)) {
+		t.Fatalf("renewed expiry = %v, want ~30 days", expires)
+	}
+
+	// 刚签发的会话不重复下发 Cookie。
+	fresh := &http.Cookie{Name: sessionCookieName, Value: handler.signer.issueWithLifetime(now, sessionLifetime)}
+	rec = do(handler, http.MethodGet, "/web/api/v1/memos", "", nil, fresh)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("fresh session status = %d", rec.Code)
+	}
+	if findSessionCookie(rec) != nil {
+		t.Fatal("fresh session should not be renewed on every request")
+	}
+
+	// 已过期的会话即使签名有效也不放行。
+	expired := &http.Cookie{Name: sessionCookieName, Value: handler.signer.issueWithLifetime(now.Add(-31*24*time.Hour), sessionLifetime)}
+	rec = do(handler, http.MethodGet, "/web/api/v1/memos", "", nil, expired)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expired session status = %d", rec.Code)
+	}
+}
+
+func findSessionCookie(rec *httptest.ResponseRecorder) *http.Cookie {
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == sessionCookieName && cookie.Value != "" {
+			return cookie
+		}
+	}
+	return nil
 }
 
 func TestWebUIRequiresLoginForAPI(t *testing.T) {
