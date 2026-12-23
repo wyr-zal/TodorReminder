@@ -67,7 +67,9 @@ function FilterBar() {
     getAllTags
   } = useMemoStore()
   const allTags = getAllTags()
-  const allTagsKey = allTags.join('\u0000')
+  // 当前选中的标签若已不在标签列表中（如最后一条未完成待办被完成），仍保留显示以便取消勾选
+  const visibleTags = tagFilter && !allTags.includes(tagFilter) ? [tagFilter, ...allTags] : allTags
+  const allTagsKey = visibleTags.join('\u0000')
   const [tagExpandLevel, setTagExpandLevel] = useState<TagExpandLevel>('collapsed')
   const [tagOverflow, setTagOverflow] = useState({ needsPreview: false, needsFull: false })
   const [controlsWidth, setControlsWidth] = useState(0)
@@ -80,7 +82,7 @@ function FilterBar() {
   useLayoutEffect(() => {
     const el = controlsRef.current
     if (el && !showExpandControls) setControlsWidth(el.offsetWidth)
-  }, [showExpandControls])
+  }, [showExpandControls, tagOverflow.needsPreview])
 
   useEffect(() => {
     const el = tagsRef.current
@@ -101,13 +103,6 @@ function FilterBar() {
   useEffect(() => {
     setTagExpandLevel('collapsed')
   }, [allTagsKey])
-
-  // 双击「全部」标签展开一级
-  const handleAllTagDoubleClick = () => {
-    if (tagOverflow.needsPreview && tagExpandLevel === 'collapsed') {
-      setTagExpandLevel('preview')
-    }
-  }
 
   // 循环切换重要等级：全部 → 重要 → 不重要
   const handlePriorityCycle = () => {
@@ -146,37 +141,22 @@ function FilterBar() {
             aria-hidden="true"
           />
         )}
-        {allTags.length > 0 && (
-          <>
-            <button
-              type="button"
-              onClick={() => setTagFilter(null)}
-              onDoubleClick={handleAllTagDoubleClick}
-              title="单击显示全部，双击展开"
-              className={`${tagButtonBase} ${
-                tagFilter === null
-                  ? 'bg-violet-50 text-violet-600 border border-violet-200'
-                  : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              全部
-            </button>
-            {allTags.map(tag => (
-              <button
-                type="button"
-                key={tag}
-                onClick={() => setTagFilter(tag)}
-                className={`${tagButtonBase} ${
-                  tagFilter === tag
-                    ? 'bg-violet-50 text-violet-600 border border-violet-200'
-                    : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                #{tag}
-              </button>
-            ))}
-          </>
-        )}
+        {visibleTags.length > 0 && visibleTags.map(tag => (
+          <button
+            type="button"
+            key={tag}
+            onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+            aria-pressed={tagFilter === tag}
+            title={tagFilter === tag ? `取消筛选 #${tag}` : `筛选 #${tag}`}
+            className={`${tagButtonBase} ${
+              tagFilter === tag
+                ? 'bg-violet-50 text-violet-600 border border-violet-200'
+                : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            #{tag}
+          </button>
+        ))}
       </div>
 
       {/* 优先级筛选 + 展开控制：收起态浮在右上角，展开态独占标签下方一行 */}
@@ -211,6 +191,17 @@ function FilterBar() {
         >
           <SortOrderIcon order={sortOrder} />
         </button>
+
+        {!showExpandControls && tagOverflow.needsPreview && (
+          <button
+            type="button"
+            onClick={() => setTagExpandLevel('preview')}
+            className="shrink-0 px-1.5 py-0.5 text-[11px] text-slate-400 hover:text-slate-600 cursor-pointer"
+            aria-expanded={false}
+          >
+            展开
+          </button>
+        )}
 
         {showExpandControls && (
           <div className="flex items-center gap-1 shrink-0">

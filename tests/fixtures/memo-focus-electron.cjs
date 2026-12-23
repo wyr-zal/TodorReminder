@@ -45,6 +45,19 @@ app.whenReady().then(async () => {
   await wait(`document.querySelectorAll('[aria-label="全屏展开"]').length > 0`)
   await wait(`!!document.querySelector('[data-memo-id="memo-0"]')`)
   await wait(`document.querySelectorAll('[data-memo-id="memo-0"] img').length === 2`)
+
+  // 标签筛选：无「全部」按钮，点击标签勾选筛选，再次点击取消勾选回到全部
+  assert.equal(await js(`Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === '全部')`), false)
+  const tagStates = async () => js(`Array.from(document.querySelectorAll('.memo-list-shell button')).filter(button => button.textContent.trim().startsWith('#')).map(button => ({ tag: button.textContent.trim(), pressed: button.getAttribute('aria-pressed') }))`)
+  const initialTags = await tagStates()
+  assert.ok(initialTags.length >= 2 && initialTags.every(tag => tag.pressed === 'false'), JSON.stringify(initialTags))
+  await click('.memo-list-shell button[title="筛选 #TODO"]')
+  await wait(`document.querySelector('.memo-list-shell button[title="取消筛选 #TODO"]')?.getAttribute('aria-pressed') === 'true'`)
+  await wait(`document.querySelectorAll('[data-memo-id]').length === 1 && !!document.querySelector('[data-memo-id="memo-0"]')`)
+  await click('.memo-list-shell button[title="取消筛选 #TODO"]')
+  await wait(`document.querySelector('.memo-list-shell button[title="筛选 #TODO"]')?.getAttribute('aria-pressed') === 'false'`)
+  await wait(`document.querySelectorAll('[data-memo-id]').length > 1`)
+  assert.ok((await tagStates()).every(tag => tag.pressed === 'false'))
   const inputBeforeAttachments = await js(`(() => {
     const textarea = document.querySelector('.memo-input-panel textarea')
     const listShell = document.querySelector('.memo-list-shell')
