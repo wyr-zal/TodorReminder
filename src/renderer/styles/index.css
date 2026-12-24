@@ -229,6 +229,15 @@ html.dark .focus\:bg-white:focus { background-color: #1e293b; }
   border-radius: 2px;
 }
 
+/* 标签收起态单行横向滚动：隐藏滚动条，保留滚轮/触控板滚动 */
+.tag-strip {
+  scrollbar-width: none;
+}
+
+.tag-strip::-webkit-scrollbar {
+  display: none;
+}
+
 html.dark .memo-search-highlight {
   background-color: rgba(250, 204, 21, 0.28);
   color: #fef08a;
