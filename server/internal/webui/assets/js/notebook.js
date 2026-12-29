@@ -4,6 +4,25 @@ export function icon(name) {
   return `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
 }
 
+const ATTACHMENT_ROOT = '/web/api/v1/attachments/';
+
+function attachmentURL(id) {
+  return ATTACHMENT_ROOT + encodeURIComponent(id);
+}
+
+// 列表行直接展示图片缩略图，点击打开查看器而不进入详情。
+function rowThumbs(memo) {
+  const ids = memo.attachmentIds || [];
+  if (!ids.length) return '';
+  const thumbs = ids.slice(0, 4).map((id) => {
+    const src = escapeHtml(attachmentURL(id));
+    return `<button class="row-thumb" type="button" data-action="preview" data-src="${src}" aria-label="查看图片">` +
+      `<img loading="lazy" decoding="async" src="${src}" alt="附件图片"></button>`;
+  }).join('');
+  const more = ids.length > 4 ? `<span class="row-more">+${ids.length - 4}</span>` : '';
+  return `<div class="row-thumbs">${thumbs}${more}</div>`;
+}
+
 // 只识别调度器写入的完整标记。原始文本仍用于搜索、复制和编辑。
 export function noteParts(memo) {
   const lines = String(memo.content || '').split(/\r?\n/);
@@ -38,6 +57,7 @@ export function rowHTML(memo, query, circle) {
         <time datetime="${escapeHtml(created)}">${escapeHtml(moment)}</time>
       </div>
       ${preview ? `<div class="row-preview">${highlight(preview, query)}</div>` : ''}
+      ${rowThumbs(memo)}
       <div class="row-meta">${tags}
         ${report ? `<span class="row-state">${escapeHtml(report.label)}</span>` : ''}
         ${memo.attachmentIds?.length ? `<span title="图片">${icon('image')}${memo.attachmentIds.length}</span>` : ''}

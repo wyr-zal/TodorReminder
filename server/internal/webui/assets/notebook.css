@@ -128,6 +128,12 @@ kbd { font: 12px/19px "Cascadia Mono", monospace; text-align: center; width: 20p
 .completed .row-title { text-decoration: line-through; color: var(--muted); font-weight: normal; }
 .row-title, .row-preview { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .row-preview { font-size: 13px; margin-top: 6px; color: var(--muted); }
+.row-thumbs { display: flex; align-items: center; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+.row-thumb { width: 60px; height: 60px; padding: 0; border-radius: 9px; overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); flex: none; display: block; }
+.row-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.row-thumb:hover, .row-thumb:focus-visible { border-color: var(--accent); }
+.row-thumbs .row-thumb:only-child { width: 96px; height: 72px; }
+.row-thumbs .row-more { font-size: 12px; color: var(--muted); padding: 0 2px; }
 .row-meta { margin-top: 9px; gap: 6px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
 .row-meta:empty { display: none; }
 .row-meta > span { display: inline-flex; align-items: center; gap: 3px; }
@@ -236,6 +242,8 @@ kbd { font: 12px/19px "Cascadia Mono", monospace; text-align: center; width: 20p
   .note-row[aria-current]:hover, .note-row:hover { border-color: transparent; background: var(--surface); }
   .row-title { font-size: 16px; }
   .row-preview { font-size: 14px; }
+  .row-thumb { width: 68px; height: 68px; }
+  .row-thumbs .row-thumb:only-child { width: 112px; height: 84px; }
   .row-meta { gap: 8px; }
   .row-meta [data-action="today"] { width: 32px; height: 38px; margin: -7px 0 -7px auto; }
   .row-meta .tag, .note-info .tag { height: 25px; }
