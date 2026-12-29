@@ -1,4 +1,15 @@
-import { escapeHtml, formatTime, highlight, STATUS_LABELS } from './util.js';
+import {
+  escapeHtml,
+  formatReminderTime,
+  formatTime,
+  isMarkedToday,
+  linkifyHTML,
+  reminderPresets,
+  STATUS_LABELS,
+  toDatetimeLocalValue
+} from './util.js';
+
+import { icon, noteParts, rowHTML, tagButton } from './notebook.js';
 
 const ATTACHMENT_ROOT = '/web/api/v1/attachments/';
 
@@ -29,50 +40,47 @@ function attachmentStrip(memo) {
   return `<div class="thumbs">${thumbs}</div>`;
 }
 
-function contentBlock(memo, query) {
-  const text = String(memo.content ?? '');
-  if (!text.trim() && (memo.attachmentIds || []).length) {
-    return `<p class="content-text placeholder-text">图片备忘</p>`;
-  }
-  const long = text.length > 170 || text.split('\n').length > 7;
-  const body = `<p class="content-text${long ? ' clamped' : ''}">${highlight(text, query)}</p>`;
-  const toggle = long ? `<button class="expand-btn" type="button" data-action="expand">展开全文</button>` : '';
-  return body + toggle;
+export function memoCardHTML(memo, { query = '' } = {}) {
+  return rowHTML(memo, query, statusCircle(memo));
 }
 
-export function memoCardHTML(memo, options = {}) {
-  const { query = '', trash = false } = options;
-  const classes = ['memo', memo.status, memo.priority === 'important' ? 'important' : ''].filter(Boolean).join(' ');
-  const tags = (memo.tags || [])
-    .map((tag) => `<button class="tag" type="button" data-action="tag" data-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</button>`)
-    .join('');
-  const important = memo.priority === 'important' ? '<span class="badge important">重要</span>' : '';
-  const time = formatTime(memo.status === 'completed' && memo.completedAt ? memo.completedAt : memo.updatedAt);
-  const actions = trash
-    ? `<div class="memo-foot">
-         <button class="foot-btn" type="button" data-action="restore"><svg><use href="#i-restore"/></svg>恢复</button>
-         <button class="foot-btn danger" type="button" data-action="purge"><svg><use href="#i-trash"/></svg>彻底删除</button>
-       </div>`
-    : `<div class="memo-foot">
-         <button class="foot-btn" type="button" data-action="copy"><svg><use href="#i-copy"/></svg>复制</button>
-         <button class="foot-btn" type="button" data-action="edit"><svg><use href="#i-edit"/></svg>编辑</button>
-         <button class="foot-btn${memo.priority === 'important' ? ' active' : ''}" type="button" data-action="priority">
-           <svg><use href="#i-flag"/></svg>${memo.priority === 'important' ? '重要' : '标为重要'}
-         </button>
-         <button class="foot-btn danger" type="button" data-action="delete"><svg><use href="#i-trash"/></svg>删除</button>
-       </div>`;
-  return `<article class="${classes}" data-id="${escapeHtml(memo.id)}">
-    ${trash ? '' : statusCircle(memo)}
-    <div class="memo-body">
-      <div class="content" data-action="${trash ? 'noop' : 'edit'}">
-        ${contentBlock(memo, query)}
-        ${attachmentStrip(memo)}
-        <div class="meta">
-          ${tags}${important}
-          <time datetime="${escapeHtml(memo.updatedAt || '')}">${escapeHtml(time)}</time>
-        </div>
+function tool(action, name, title, pressed) {
+  const state = pressed === undefined ? '' : `aria-pressed="${pressed}"`;
+  return `<button type="button" class="icon-btn" data-action="${action}" aria-label="${title}" title="${title}" ${state}>${icon(name)}</button>`;
+}
+
+export function detailHTML(memo, query) {
+  const { title, body, report } = noteParts(memo);
+  const today = isMarkedToday(memo.todayOn);
+  const important = memo.priority === 'important';
+  const overdue = memo.status !== 'completed' && Date.parse(memo.remindAt) <= Date.now();
+  const reminder = memo.remindAt && memo.status !== 'completed' ? `<button class="badge remind${overdue ? ' overdue' : ''}" type="button" data-action="edit">${icon('bell')}${escapeHtml(overdue ? '已到提醒' : formatReminderTime(memo.remindAt))}</button>` : '';
+  const tags = (memo.tags || []).map((tag) => tagButton(tag)).join('');
+  const stamp = formatTime(memo.createdAt);
+  return `<article data-id="${escapeHtml(memo.id)}" class="reader ${memo.status}">
+    <header class="detail-head">
+      <button class="icon-btn back-btn" type="button" data-back aria-label="返回列表">${icon('back')}</button>
+      <div class="note-status">${statusCircle(memo)}${STATUS_LABELS[memo.status]}</div>
+      <div class="note-tools">
+        ${tool('today', 'sun', today ? '移出今日待办' : '加入今日待办', today)}
+        ${tool('priority', 'flag', important ? '取消重要' : '标为重要', important)}
+        ${tool('copy', 'copy', '复制待办')}
+        ${tool('edit', 'edit', '编辑待办')}
+        ${tool('delete', 'trash', '删除待办')}
       </div>
-      ${actions}
+    </header>
+    <div class="paper">
+      <div class="paper-inner">
+        <div class="note-info">${tags}${reminder}${memo.pinned ? `<span title="已置顶">${icon('pin')}</span>` : ''}
+          <time datetime="${escapeHtml(memo.createdAt)}">${escapeHtml(stamp)} 创建</time>
+        </div>
+        <section class="original" data-action="edit" title="编辑待办">
+          <h2 class="${title.length > 56 ? 'long-title' : ''}">${linkifyHTML(title, query)}</h2>
+          ${body ? `<p class="content-text">${linkifyHTML(body, query)}</p>` : ''}
+        </section>
+        ${attachmentStrip(memo)}
+        ${report ? `<section class="dispatch-report"><h3>${icon('feather')} Hermes · ${escapeHtml(report.label)}<small>任务 ${escapeHtml(report.task)}</small></h3><p class="content-text">${linkifyHTML(report.text, query)}</p></section>` : ''}
+      </div>
     </div>
   </article>`;
 }
@@ -92,9 +100,18 @@ export function listHTML(memos, options = {}) {
   ];
   let html = '';
   let shown = 0;
+  // 置顶条目整体排在最前，其余条目再按状态分组（分页计数包含置顶条目）。
+  const pinned = visible.filter((memo) => memo.pinned);
+  const rest = visible.filter((memo) => !memo.pinned);
+  if (pinned.length) {
+    html += `<h2 class="group-label">置顶 · ${pinned.length}</h2>`;
+    const slice = pinned.slice(0, limit);
+    html += slice.map((memo) => memoCardHTML(memo, { query })).join('');
+    shown += slice.length;
+  }
   for (const [key, label] of groups) {
     if (shown >= limit) break;
-    const items = visible.filter((memo) => memo.status === key);
+    const items = rest.filter((memo) => memo.status === key);
     if (!items.length) continue;
     if (status === 'all') html += `<h2 class="group-label">${label} · ${items.length}</h2>`;
     const slice = items.slice(0, limit - shown);
@@ -132,13 +149,18 @@ export function attachmentsEditor(drafts) {
 }
 
 export function composerHTML(draft) {
-  const { memo, content, tags, priority, status, attachments } = draft;
+  const { memo, content, tags, priority, status, attachments, pinned, remindAt, restored } = draft;
   const title = memo ? '编辑待办' : '新建待办';
+  const remindHint = remindAt ? `已设：${formatReminderTime(remindAt)}` : '到时间后，页面打开时会在应用内提醒';
   return `<div class="sheet-head">
       <h2>${title}</h2>
       <button class="icon-btn" type="button" data-action="close-sheet" aria-label="关闭"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="sheet-body">
+      ${restored ? `<div class="draft-note" role="status">
+        <span>已恢复上次未保存的草稿</span>
+        <button class="link-btn" type="button" data-action="discard-draft">清除草稿</button>
+      </div>` : ''}
       <div class="field">
         <textarea id="compose-content" class="compose" placeholder="写点什么… 支持换行" enterkeyhint="enter">${escapeHtml(content)}</textarea>
         <p class="field-hint">保存时会自动去掉空白行</p>
@@ -163,13 +185,37 @@ export function composerHTML(draft) {
         ])}
       </div>
       <div class="field">
+        <span class="field-label">置顶</span>
+        <button class="switch-row${pinned ? ' on' : ''}" id="toggle-pin" type="button" data-action="toggle-pin" aria-pressed="${Boolean(pinned)}">
+          <svg><use href="#i-pin"/></svg>
+          <span class="switch-label">${pinned ? '已置顶，排在列表最前' : '置顶到列表最前'}</span>
+          <i class="switch" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="field">
+        <div class="field-head">
+          <label class="field-label" for="compose-remind">提醒</label>
+          <button class="link-btn${remindAt ? '' : ' hidden'}" id="clear-remind" type="button" data-action="clear-remind">清除提醒</button>
+        </div>
+        <div class="preset-row">
+          ${reminderPresets()
+            .map(
+              (preset) =>
+                `<button class="preset" type="button" data-action="remind-preset" data-iso="${escapeHtml(preset.iso)}">${escapeHtml(preset.label)}</button>`
+            )
+            .join('')}
+        </div>
+        <input id="compose-remind" class="text-input" type="datetime-local" value="${escapeHtml(toDatetimeLocalValue(remindAt))}" aria-label="自定义提醒时间">
+        <p class="field-hint" id="remind-hint">${escapeHtml(remindHint)}</p>
+      </div>
+      <div class="field">
         <span class="field-label">图片</span>
         ${attachmentsEditor(attachments)}
       </div>
       ${memo ? `<p class="field-hint">创建于 ${escapeHtml(formatTime(memo.createdAt))} · 版本 ${escapeHtml(memo.version)}</p>` : ''}
     </div>
     <div class="sheet-foot">
-      <button class="btn ghost" type="button" data-action="close-sheet">取消</button>
+      <button class="btn ghost" type="button" data-action="cancel-compose">取消</button>
       <button class="btn primary" type="button" data-action="save" id="compose-save">保存</button>
     </div>`;
 }

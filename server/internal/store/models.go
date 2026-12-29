@@ -35,6 +35,9 @@ type CreateMemoRequest struct {
 	Status        string   `json:"status,omitempty"`
 	Tags          []string `json:"tags"`
 	AttachmentIDs []string `json:"attachmentIds"`
+	Pinned        bool     `json:"pinned,omitempty"`
+	TodayOn       *string  `json:"todayOn,omitempty"`
+	RemindAt      *string  `json:"remindAt,omitempty"`
 }
 
 type Receipt struct {
@@ -60,6 +63,9 @@ type Memo struct {
 	Status        string   `json:"status"`
 	Tags          []string `json:"tags"`
 	AttachmentIDs []string `json:"attachmentIds"`
+	Pinned        bool     `json:"pinned"`
+	TodayOn       *string  `json:"todayOn"`
+	RemindAt      *string  `json:"remindAt"`
 	CreatedAt     string   `json:"createdAt"`
 	UpdatedAt     string   `json:"updatedAt"`
 	CompletedAt   *string  `json:"completedAt"`

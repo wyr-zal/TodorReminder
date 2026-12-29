@@ -4,15 +4,11 @@
 
 - **Base URL**：`https://memo-api.cliproxy.com.cn`
 - **API 版本**：`v1`
-- **当前用途**：API 连接独立生产数据库。本文包含本地源码新增的增量变更接口；生产服务尚未应用 `002_incremental_sync.sql` 或部署该接口，因此新客户端需等服务端单独升级后才能启用增量拉取。API token 不应写入本文档、源码、日志或 Git。
+- **当前用途**：API 连接独立生产数据库，支持待办管理及桌面增量同步。部署增量同步版本前须执行 `server/resources/migrations/002_incremental_sync.sql`。
 - **TLS**：HTTPS 证书和公网健康检查已验证。
-- **认证凭据**：API token 保存在服务器 root-only 环境文件中，不应写入本文档、源码、日志或 Git。
+- **访问方式**：个人自用，不要求 Token 或 `Authorization` 请求头。公网地址的调用者可以读取、修改和删除待办。
 
-所有 JSON 响应均为 UTF-8。除 `GET /healthz` 外，所有接口都必须带认证头：
-
-```http
-Authorization: Bearer <API_TOKEN>
-```
+所有 JSON 响应均为 UTF-8。所有接口均无需身份认证；数据集绑定、版本冲突和幂等校验仍然有效。
 
 可选数据集保护头：
 
@@ -35,16 +31,16 @@ Idempotency-Key: <UUID>
 | 方法 | 路径 | 说明 | 认证 | 幂等键 |
 | --- | --- | --- | --- | --- |
 | `GET` | `/healthz` | 服务与数据库健康检查 | 不需要 | 不需要 |
-| `GET` | `/api/v1/meta` | 获取数据集 ID 与 schema 版本 | 需要 | 不需要 |
-| `POST` | `/api/v1/memos` | 创建待办 | 需要 | 必须 |
-| `GET` | `/api/v1/memos` | 查询待办列表 | 需要 | 不需要 |
-| `GET` | `/api/v1/memos/{id}` | 获取单条待办 | 需要 | 不需要 |
-| `PATCH` | `/api/v1/memos/{id}` | 修改或恢复待办 | 需要 | 必须 |
-| `DELETE` | `/api/v1/memos/{id}` | 软删除或永久删除待办 | 需要 | 必须 |
-| `GET` | `/api/v1/sync/snapshot` | 获取全量同步快照 | 需要 | 不需要 |
-| `GET` | `/api/v1/sync/changes` | 按游标分页获取最新变更 | 需要 | 不需要 |
-| `POST` | `/api/v1/attachments` | 上传一张图片 | 需要 | 必须 |
-| `GET` | `/api/v1/attachments/{id}` | 下载图片 | 需要 | 不需要 |
+| `GET` | `/api/v1/meta` | 获取数据集 ID 与 schema 版本 | 不需要 | 不需要 |
+| `POST` | `/api/v1/memos` | 创建待办 | 不需要 | 必须 |
+| `GET` | `/api/v1/memos` | 查询待办列表 | 不需要 | 不需要 |
+| `GET` | `/api/v1/memos/{id}` | 获取单条待办 | 不需要 | 不需要 |
+| `PATCH` | `/api/v1/memos/{id}` | 修改或恢复待办 | 不需要 | 必须 |
+| `DELETE` | `/api/v1/memos/{id}` | 软删除或永久删除待办 | 不需要 | 必须 |
+| `GET` | `/api/v1/sync/snapshot` | 获取全量同步快照 | 不需要 | 不需要 |
+| `GET` | `/api/v1/sync/changes` | 按游标分页获取最新变更 | 不需要 | 不需要 |
+| `POST` | `/api/v1/attachments` | 上传一张图片 | 不需要 | 必须 |
+| `GET` | `/api/v1/attachments/{id}` | 下载图片 | 不需要 | 不需要 |
 
 ## 接口说明
 
@@ -54,7 +50,7 @@ Idempotency-Key: <UUID>
 GET /healthz
 ```
 
-无需 token，但会检查数据库连接。成功响应 `200`：
+会检查数据库连接。成功响应 `200`：
 
 ```json
 {"status":"ok"}
@@ -80,7 +76,6 @@ GET /api/v1/meta
 ```http
 POST /api/v1/memos
 Content-Type: application/json
-Authorization: Bearer <API_TOKEN>
 Idempotency-Key: <新操作 UUID>
 ```
 
@@ -105,9 +100,11 @@ Idempotency-Key: <新操作 UUID>
 - `type` 为 `text` 或 `image`；省略时根据附件是否存在推断。
 - `priority` 为 `important` 或 `unimportant`；默认 `unimportant`。
 - `status` 为 `not_started`、`in_progress` 或 `completed`；默认 `not_started`。
-- `tags`、`attachmentIds` 可省略，默认为空数组。附件 ID 必须是 UUID，且附件已就绪。
+- `tags` 可省略；省略或传入空数组时默认添加 `TODO`，非空标签按原值保留。
+- `attachmentIds` 可省略，默认为空数组。附件 ID 必须是 UUID，且附件已就绪。
 - `id` 可省略，由服务端分配；`deviceId` 可省略，最多 128 个字符。
 - `createdAt`、`updatedAt`、`completedAt` 可选，使用 RFC 3339 时间格式；提供 `completedAt` 时，`status` 必须为 `completed`。
+- `pinned`（可选，布尔，默认 `false`）、`todayOn`（可选，`YYYY-MM-DD` 或空字符串）、`remindAt`（可选，RFC 3339 时间或空字符串）为桌面/网页共用的标记字段；省略时保持默认值。
 
 成功返回 `201`，包含待办 ID、应用版本及时间等回执字段。
 
@@ -139,14 +136,13 @@ GET /api/v1/memos?status=in_progress&priority=important&limit=100&offset=0
 GET /api/v1/memos/{id}
 ```
 
-`{id}` 为待办 UUID。待办响应包含 `id`、`content`、`type`、`priority`、`status`、`tags`、`attachmentIds`、时间字段、`deviceId`、`version`、`deleted` 和 `purged`。
+`{id}` 为待办 UUID。待办响应包含 `id`、`content`、`type`、`priority`、`status`、`tags`、`attachmentIds`、`pinned`、`todayOn`、`remindAt`、时间字段、`deviceId`、`version`、`deleted` 和 `purged`。
 
 ### 修改或恢复待办
 
 ```http
 PATCH /api/v1/memos/{id}
 Content-Type: application/json
-Authorization: Bearer <API_TOKEN>
 Idempotency-Key: <新操作 UUID>
 ```
 
@@ -160,7 +156,7 @@ Idempotency-Key: <新操作 UUID>
 }
 ```
 
-可修改字段：`content`、`type`、`priority`、`status`、`tags`、`attachmentIds`。可使用 `"deleted": false` 恢复软删除待办。`baseVersion` 是字符串；版本过期会返回 `409 version_conflict`，客户端应重新读取最新待办后决定如何处理，不要直接覆盖。
+可修改字段：`content`、`type`、`priority`、`status`、`tags`、`attachmentIds`、`pinned`、`todayOn`、`remindAt`。`todayOn` / `remindAt` 传入空字符串表示清空（接口不接受 JSON `null`）。可使用 `"deleted": false` 恢复软删除待办。`baseVersion` 是字符串；版本过期会返回 `409 version_conflict`，客户端应重新读取最新待办后决定如何处理，不要直接覆盖。
 
 ### 删除待办
 
@@ -168,7 +164,6 @@ Idempotency-Key: <新操作 UUID>
 
 ```http
 DELETE /api/v1/memos/{id}?baseVersion=1
-Authorization: Bearer <API_TOKEN>
 Idempotency-Key: <新操作 UUID>
 ```
 
@@ -176,7 +171,6 @@ Idempotency-Key: <新操作 UUID>
 
 ```http
 DELETE /api/v1/memos/{id}?baseVersion=2&permanent=true
-Authorization: Bearer <API_TOKEN>
 Idempotency-Key: <新操作 UUID>
 ```
 
@@ -194,7 +188,6 @@ GET /api/v1/sync/snapshot
 
 ```http
 GET /api/v1/sync/changes?cursor=120&limit=10
-Authorization: Bearer <API_TOKEN>
 X-Focus-Dataset-ID: <datasetId>
 ```
 
@@ -208,7 +201,6 @@ X-Focus-Dataset-ID: <datasetId>
 
 ```http
 POST /api/v1/attachments
-Authorization: Bearer <API_TOKEN>
 Idempotency-Key: <新操作 UUID>
 Content-Type: multipart/form-data
 ```
@@ -217,7 +209,6 @@ Content-Type: multipart/form-data
 
 ```bash
 curl -X POST 'https://memo-api.cliproxy.com.cn/api/v1/attachments' \
-  -H "Authorization: Bearer ${FOCUS_MEMO_TOKEN}" \
   -H 'Idempotency-Key: <新操作 UUID>' \
   -F 'file=@./photo.png'
 ```
@@ -228,7 +219,6 @@ curl -X POST 'https://memo-api.cliproxy.com.cn/api/v1/attachments' \
 
 ```http
 GET /api/v1/attachments/{id}
-Authorization: Bearer <API_TOKEN>
 ```
 
 成功时响应体为图片二进制内容，并返回对应的 `Content-Type` 和 SHA-256 `ETag`。
@@ -250,7 +240,6 @@ JSON 错误统一采用以下结构：
 
 | 状态码 | 含义 |
 | --- | --- |
-| `401` | 缺少或无效的 Bearer token |
 | `404` | 待办或附件不存在 |
 | `409` | 版本冲突、数据集变化、幂等键冲突或状态不允许 |
 | `413` | 请求体、图片大小或像素超过限制 |
@@ -261,6 +250,6 @@ JSON 错误统一采用以下结构：
 ## 当前使用注意事项
 
 1. 服务当前连接独立生产数据库；原测试库及其他既有数据库/表保持分离。不要对生产库运行开发用清库或测试数据脚本。
-2. 客户端需要配置 Base URL 和 token 才能调用受保护接口；token 不应硬编码、提交 Git 或通过公开渠道传递。
+2. 客户端只需配置 Base URL；调用工具的认证方式选择“无”。写入请求仍须携带 `Idempotency-Key`，修改时提供 `baseVersion`。
 3. 首次接入会先预览并备份本地数据。若有记录被服务端校验拒绝，应保留本地数据和 outbox，先处理拒绝原因再确认完整同步。
-4. 公网 HTTPS、健康检查、未授权拒绝及有效 token API 调用已验证；这不等同于所有桌面端数据均已完成同步。
+4. 部署后需分别验证公网 HTTPS、无认证 API、快照游标、增量分页以及真实桌面同步；健康检查通过不等同于数据已同步。

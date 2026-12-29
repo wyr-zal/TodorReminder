@@ -27,6 +27,183 @@ export function highlight(text, query) {
   }
 }
 
+// 与桌面端 src/renderer/utils/linkify.ts 相同的分词规则：
+// 只识别 http/https 网址、引号内 Windows 路径、盘符路径与 UNC 路径。
+const URL_PATTERN = /https?:\/\/[^\s"'<>，。；：！？、）】》」』]+/g;
+const QUOTED_PATH_PATTERN = /"(?:[A-Za-z]:[\\/]|\\\\)[^"\r\n]+"/g;
+const BARE_PATH_PATTERN = /(?:[A-Za-z]:[\\/]|\\\\)[^\s"'<>|?*，。；：！？、）】》」』]+/g;
+const URL_TRAILING = /[.,;:!?，。；：！？、）】}》」』]+$/;
+const PATH_TRAILING = /[.,;:!?，。；：！？、）】》」』]+$/;
+
+function countChar(text, ch) {
+  let count = 0;
+  for (const c of text) if (c === ch) count += 1;
+  return count;
+}
+
+// 去掉网址末尾标点；成对括号（如 Wikipedia 的 Foo_(bar)）保留，多余的右括号去掉。
+function trimUrlTrailing(raw) {
+  let value = raw;
+  for (;;) {
+    const next = value.replace(URL_TRAILING, '');
+    if (next !== value) {
+      value = next;
+      continue;
+    }
+    if (value.endsWith(')') && countChar(value, ')') > countChar(value, '(')) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    if (value.endsWith(']') && countChar(value, ']') > countChar(value, '[')) {
+      value = value.slice(0, -1);
+      continue;
+    }
+    break;
+  }
+  return value;
+}
+
+function isLinkBoundary(text, index) {
+  if (index <= 0) return true;
+  return !/[A-Za-z0-9_/\\]/.test(text[index - 1]);
+}
+
+function pushTextToken(tokens, text) {
+  if (!text) return;
+  const last = tokens[tokens.length - 1];
+  if (last && last.kind === 'text') last.text += text;
+  else tokens.push({ kind: 'text', text });
+}
+
+export function tokenizeLinks(text) {
+  const source = String(text ?? '');
+  const tokens = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    let best = null;
+    for (const [pattern, kind] of [
+      [URL_PATTERN, 'url'],
+      [QUOTED_PATH_PATTERN, 'path'],
+      [BARE_PATH_PATTERN, 'path']
+    ]) {
+      pattern.lastIndex = cursor;
+      let match;
+      let candidate = null;
+      while ((match = pattern.exec(source)) !== null) {
+        const index = match.index;
+        const raw = match[0];
+        if (!isLinkBoundary(source, index)) {
+          pattern.lastIndex = index + 1;
+          continue;
+        }
+        if (kind === 'url') {
+          const value = trimUrlTrailing(raw);
+          if (!/^https?:\/\/./.test(value)) {
+            pattern.lastIndex = index + 1;
+            continue;
+          }
+          candidate = { index, kind, raw, value };
+        } else if (raw.startsWith('"')) {
+          const value = raw.slice(1, -1);
+          if (!value) {
+            pattern.lastIndex = index + 1;
+            continue;
+          }
+          candidate = { index, kind, raw, value };
+        } else {
+          candidate = { index, kind, raw, value: raw.replace(PATH_TRAILING, '') };
+        }
+        break;
+      }
+      // 多个规则都命中时取最靠前的一处；同一位置时引号路径优先于裸路径（按规则顺序）。
+      if (candidate && (!best || candidate.index < best.index)) best = candidate;
+    }
+    if (!best) break;
+    pushTextToken(tokens, source.slice(cursor, best.index));
+    if (best.kind === 'url') {
+      tokens.push({ kind: 'url', text: best.value });
+      cursor = best.index + best.value.length;
+    } else if (best.raw.startsWith('"')) {
+      pushTextToken(tokens, '"');
+      tokens.push({ kind: 'path', text: best.value });
+      pushTextToken(tokens, '"');
+      cursor = best.index + best.raw.length;
+    } else {
+      tokens.push({ kind: 'path', text: best.value });
+      cursor = best.index + best.value.length;
+    }
+  }
+  pushTextToken(tokens, source.slice(cursor));
+  return tokens;
+}
+
+// 网页端正文：网址新标签打开，本地路径点击复制（浏览器不能打开本机文件），其余沿用搜索高亮。
+export function linkifyHTML(text, query) {
+  return tokenizeLinks(text)
+    .map((token) => {
+      if (token.kind === 'url') {
+        return `<a class="inline-link" href="${escapeHtml(token.text)}" target="_blank" rel="noopener noreferrer" data-action="open-link">${highlight(token.text, query)}</a>`;
+      }
+      if (token.kind === 'path') {
+        return `<button class="inline-link inline-path" type="button" data-action="copy-path" data-path="${escapeHtml(token.text)}" title="点击复制路径">${highlight(token.text, query)}</button>`;
+      }
+      return highlight(token.text, query);
+    })
+    .join('');
+}
+
+export function localToday(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function isMarkedToday(todayOn, now = new Date()) {
+  return Boolean(todayOn) && todayOn === localToday(now);
+}
+
+export function formatReminderTime(iso, now = new Date()) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value) => String(value).padStart(2, '0');
+  const hhmm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const dayDiff = Math.round((startTarget - startToday) / 86_400_000);
+  if (dayDiff === 0) return `今天 ${hhmm}`;
+  if (dayDiff === 1) return `明天 ${hhmm}`;
+  if (dayDiff === -1) return `昨天 ${hhmm}`;
+  if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}月${date.getDate()}日 ${hhmm}`;
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${hhmm}`;
+}
+
+export function toDatetimeLocalValue(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function fromDatetimeLocalValue(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+}
+
+export function reminderPresets(now = new Date()) {
+  const oneHourLater = new Date(now.getTime() + 3_600_000);
+  const tonight = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0, 0);
+  const tonightRolled = tonight.getTime() <= now.getTime();
+  if (tonightRolled) tonight.setDate(tonight.getDate() + 1);
+  const tomorrowMorning = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0);
+  return [
+    { label: '1 小时后', iso: oneHourLater.toISOString() },
+    { label: tonightRolled ? '明晚 20:00' : '今晚 20:00', iso: tonight.toISOString() },
+    { label: '明早 09:00', iso: tomorrowMorning.toISOString() }
+  ];
+}
+
 export function parseTags(value) {
   const tags = [];
   const seen = new Set();
@@ -87,6 +264,7 @@ function compareTime(a, b, order) {
 // 未完成组内重要在前、再按创建时间；已完成组按完成时间、再按创建时间。
 export function sortMemos(memos, order = 'desc') {
   return [...memos].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
     const groupDiff = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
     if (groupDiff !== 0) return groupDiff;
     if (a.status === 'completed') {

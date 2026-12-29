@@ -23,8 +23,8 @@ func TestRead(t *testing.T) {
 	if err != nil || meta.SchemaVersion != 1 {
 		t.Fatalf("bad meta: %+v %v", meta, err)
 	}
-	columns := []string{"id", "content", "type", "priority", "status", "tags", "attachment_ids", "created_at", "updated_at", "completed_at", "device_id", "version", "deleted", "purged"}
-	mock.ExpectQuery("SELECT id, content").WithArgs("memo-id").WillReturnRows(sqlmock.NewRows(columns).AddRow("memo-id", "hello", "text", "unimportant", "not_started", "[]", "[]", now, now, nil, "api", "9007199254740993", false, false))
+	columns := []string{"id", "content", "type", "priority", "status", "tags", "attachment_ids", "pinned", "today_on", "remind_at", "created_at", "updated_at", "completed_at", "device_id", "version", "deleted", "purged"}
+	mock.ExpectQuery("SELECT id, content").WithArgs("memo-id").WillReturnRows(sqlmock.NewRows(columns).AddRow("memo-id", "hello", "text", "unimportant", "not_started", "[]", "[]", false, nil, nil, now, now, nil, "api", "9007199254740993", false, false))
 	memo, err := s.GetMemo(ctx, "memo-id")
 	if err != nil || memo.Version != "9007199254740993" || memo.Tags == nil {
 		t.Fatalf("bad memo: %+v %v", memo, err)

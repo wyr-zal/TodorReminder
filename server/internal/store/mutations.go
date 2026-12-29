@@ -29,6 +29,9 @@ type PatchMemoRequest struct {
 	Tags          *[]string `json:"tags,omitempty"`
 	AttachmentIDs *[]string `json:"attachmentIds,omitempty"`
 	Deleted       *bool     `json:"deleted,omitempty"`
+	Pinned        *bool     `json:"pinned,omitempty"`
+	TodayOn       *string   `json:"todayOn,omitempty"`
+	RemindAt      *string   `json:"remindAt,omitempty"`
 }
 
 func ValidVersion(v string) bool {
@@ -110,6 +113,33 @@ func (s *MySQL) ChangeMemo(ctx context.Context, operation, id string, patch Patc
 			if patch.Deleted != nil {
 				m.Deleted = *patch.Deleted
 			}
+			if patch.Pinned != nil {
+				m.Pinned = *patch.Pinned
+			}
+			if patch.TodayOn != nil {
+				if *patch.TodayOn == "" {
+					m.TodayOn = nil
+				} else {
+					t, parseErr := time.Parse("2006-01-02", *patch.TodayOn)
+					if parseErr != nil {
+						return nil, ErrInvalidMemo
+					}
+					value := t.Format("2006-01-02")
+					m.TodayOn = &value
+				}
+			}
+			if patch.RemindAt != nil {
+				if *patch.RemindAt == "" {
+					m.RemindAt = nil
+				} else {
+					t, parseErr := time.Parse(time.RFC3339Nano, *patch.RemindAt)
+					if parseErr != nil {
+						return nil, ErrInvalidMemo
+					}
+					value := t.UTC().Format(time.RFC3339Nano)
+					m.RemindAt = &value
+				}
+			}
 			typeValue, validType := NormalizeMemoType(m.Type, patch.Type != nil, m.AttachmentIDs)
 			if !validType {
 				return nil, ErrInvalidMemo
@@ -127,6 +157,9 @@ func (s *MySQL) ChangeMemo(ctx context.Context, operation, id string, patch Patc
 			m.Status = "not_started"
 			m.Tags = []string{}
 			m.AttachmentIDs = []string{}
+			m.Pinned = false
+			m.TodayOn = nil
+			m.RemindAt = nil
 			m.CompletedAt = nil
 			m.DeviceID = ""
 		}
@@ -160,7 +193,22 @@ func (s *MySQL) ChangeMemo(ctx context.Context, operation, id string, patch Patc
 		}
 		tags, _ := json.Marshal(m.Tags)
 		ids, _ := json.Marshal(m.AttachmentIDs)
-		_, err = tx.ExecContext(ctx, `UPDATE memos SET content=?, type=?, priority=?, status=?, tags=?, attachment_ids=?, updated_at=?, completed_at=?, device_id=?, version=?, deleted=?, purged=? WHERE id=?`, m.Content, m.Type, m.Priority, m.Status, string(tags), string(ids), now, completed, m.DeviceID, version, m.Deleted, m.Purged, id)
+		var todayValue, remindValue any
+		if m.TodayOn != nil {
+			t, parseErr := time.Parse("2006-01-02", *m.TodayOn)
+			if parseErr != nil {
+				return nil, ErrInvalidMemo
+			}
+			todayValue = t
+		}
+		if m.RemindAt != nil {
+			t, parseErr := time.Parse(time.RFC3339Nano, *m.RemindAt)
+			if parseErr != nil {
+				return nil, ErrInvalidMemo
+			}
+			remindValue = t.UTC().Truncate(time.Millisecond)
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE memos SET content=?, type=?, priority=?, status=?, tags=?, attachment_ids=?, pinned=?, today_on=?, remind_at=?, updated_at=?, completed_at=?, device_id=?, version=?, deleted=?, purged=? WHERE id=?`, m.Content, m.Type, m.Priority, m.Status, string(tags), string(ids), m.Pinned, todayValue, remindValue, now, completed, m.DeviceID, version, m.Deleted, m.Purged, id)
 		if err != nil {
 			return nil, err
 		}

@@ -10,14 +10,14 @@ import (
 
 func TestResources(t *testing.T) {
 	root := filepath.Join("..", "..", "resources")
-	for _, name := range []string{"schema.sql", "init.sql", "data.sql", "migrations/001_initial.sql", "migrations/002_incremental_sync.sql"} {
+	for _, name := range []string{"schema.sql", "init.sql", "data.sql", "migrations/001_initial.sql", "migrations/002_incremental_sync.sql", "migrations/003_memo_markers.sql"} {
 		b, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		s := strings.ToUpper(string(b))
 		expectedDatabase := "USE `FOCUS_MEMO`;"
-		if name == "migrations/002_incremental_sync.sql" {
+		if name == "migrations/002_incremental_sync.sql" || name == "migrations/003_memo_markers.sql" {
 			expectedDatabase = "USE `FOCUS_MEMO_PROD_20261010`;"
 		}
 		if !strings.HasPrefix(s, expectedDatabase) {
@@ -36,7 +36,19 @@ func TestResources(t *testing.T) {
 			t.Fatalf("missing table %s", table)
 		}
 	}
-	b, err := os.ReadFile(filepath.Join(root, "openapi.json"))
+	migration, err := os.ReadFile(filepath.Join(root, "migrations", "003_memo_markers.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"pinned TINYINT(1)", "today_on DATE", "remind_at DATETIME(3)"} {
+		if !strings.Contains(string(migration), column) {
+			t.Fatalf("003 migration missing %s", column)
+		}
+	}
+	if !strings.Contains(string(migration), "ALTER TABLE memos") {
+		t.Fatal("003 migration must alter memos in place")
+	}
+	b, err = os.ReadFile(filepath.Join(root, "openapi.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

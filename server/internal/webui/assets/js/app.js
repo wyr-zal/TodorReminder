@@ -1,19 +1,32 @@
 import { api, ApiError, onUnauthorized } from './api.js';
 import {
   escapeHtml,
+  formatReminderTime,
+  fromDatetimeLocalValue,
+  isMarkedToday,
+  localToday,
   matchesQuery,
   parseTags,
+  reminderPresets,
   sortMemos,
   statusCounts,
   summary,
   tidyContent,
+  toDatetimeLocalValue,
   topTags
 } from './util.js';
-import { attachmentsEditor, composerHTML, listHTML, trashHTML } from './views.js';
+import { attachmentsEditor, composerHTML, detailHTML, listHTML, trashHTML } from './views.js';
+import { setupNotebook, tagButton } from './notebook.js';
 
 const $ = (selector) => document.querySelector(selector);
 
 const PAGE_SIZE = 80;
+const DRAFT_KEY = 'fm-web-drafts';
+const DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const DRAFT_DEBOUNCE_MS = 300;
+const FIRED_KEY = 'fm-web-reminders-fired';
+const REMINDER_CHECK_MS = 30_000;
+const FIRED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const state = {
   authenticated: false,
@@ -21,6 +34,7 @@ const state = {
   deleted: [],
   status: readPref('fm-web-status', 'all'),
   tag: '',
+  todayOnly: false,
   query: '',
   sort: readPref('fm-web-sort', 'desc'),
   limit: PAGE_SIZE,
@@ -29,8 +43,10 @@ const state = {
 };
 
 let draft = null;
+let draftSaveTimer = 0;
 let refreshSeq = 0;
 let toastTimer = 0;
+let reminderTimer = 0;
 let lastRefreshAt = 0;
 // 切回前台时的最小刷新间隔：避免来回切标签页就重复拉取整份列表。
 const FOREGROUND_REFRESH_GAP_MS = 30_000;
@@ -61,6 +77,8 @@ const el = {
   toast: $('#toast')
 };
 
+const notebook = setupNotebook(state, detailHTML);
+
 function readPref(key, fallback) {
   try {
     return localStorage.getItem(key) || fallback;
@@ -83,9 +101,14 @@ function hideApp(showLogin) {
   el.login.classList.toggle('hidden', !showLogin);
 }
 
-function showLogin(message) {
+function showLogin(message, options = {}) {
   state.authenticated = false;
+  if (draft) {
+    flushDraftTimer();
+    persistDraftNow();
+  }
   closeSheet();
+  if (options.clearDrafts) writeJsonMap(DRAFT_KEY, {});
   hideApp(true);
   el.loginError.textContent = message || '';
   el.loginError.classList.toggle('hidden', !message);
@@ -99,6 +122,9 @@ async function enterApp() {
   el.boot.classList.add('hidden');
   el.app.classList.remove('hidden');
   el.sortLabel.textContent = state.sort === 'asc' ? '最早' : '最新';
+  pruneDrafts();
+  scheduleReminderCheck(1500);
+  scheduleDayTick();
   await refresh();
 }
 
@@ -111,9 +137,11 @@ function setSync(kind, text) {
 function toast(message, kind = 'info') {
   el.toast.textContent = message;
   el.toast.classList.toggle('error', kind === 'error');
+  el.toast.classList.toggle('remind', kind === 'remind');
   el.toast.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.toast.classList.add('hidden'), kind === 'error' ? 3800 : 2400);
+  const duration = kind === 'error' ? 3800 : kind === 'remind' ? 8000 : 2400;
+  toastTimer = setTimeout(() => el.toast.classList.add('hidden'), duration);
 }
 
 async function refresh(options = {}) {
@@ -129,6 +157,7 @@ async function refresh(options = {}) {
     if (seq !== refreshSeq) return;
     state.memos = sortMemos(memos, state.sort);
     render();
+    checkReminders();
     lastRefreshAt = Date.now();
     const now = new Date();
     setSync('ok', `已同步 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`);
@@ -157,24 +186,36 @@ function memoCopyText(memo) {
   return [text, ['图片路径:', ...paths].join('\n')].filter(Boolean).join('\n\n');
 }
 
+async function writeClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(area);
+  if (!ok) throw new Error('copy failed');
+}
+
 async function copyMemo(memo) {
-  const text = memoCopyText(memo);
   try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(area);
-      if (!ok) throw new Error('copy failed');
-    }
+    await writeClipboard(memoCopyText(memo));
     toast(memo.attachmentIds?.length ? '已复制正文与图片路径' : '已复制');
+  } catch (err) {
+    toast('复制失败，请检查浏览器剪贴板权限', 'error');
+  }
+}
+
+async function copyPath(path) {
+  try {
+    await writeClipboard(String(path || ''));
+    toast('已复制路径');
   } catch (err) {
     toast('复制失败，请检查浏览器剪贴板权限', 'error');
   }
@@ -183,6 +224,7 @@ async function copyMemo(memo) {
 function filteredMemos() {
   let list = state.memos.filter((memo) => matchesQuery(memo, state.query));
   if (state.tag) list = list.filter((memo) => (memo.tags || []).includes(state.tag));
+  if (state.todayOnly) list = list.filter((memo) => isMarkedToday(memo.todayOn));
   return list;
 }
 
@@ -211,16 +253,28 @@ function render() {
     } else if (state.tag) {
       el.emptyTitle.textContent = `#${state.tag} 下暂无待办`;
       el.emptySub.textContent = '点上方标签可取消筛选';
+    } else if (state.todayOnly) {
+      el.emptyTitle.textContent = '今天还没有待办';
+      el.emptySub.textContent = '点待办行上的太阳按钮，把今天要做的事加进来';
     } else if (state.status !== 'all') {
       el.emptyTitle.textContent = '当前状态下暂无待办';
       el.emptySub.textContent = '切换上方状态看看';
     } else {
       el.emptyTitle.textContent = '还没有待办';
-      el.emptySub.textContent = '点右下角 + 新建一条';
+      el.emptySub.textContent = '点击 + 新建待办';
     }
   }
 
+  const todayCount = state.memos.filter(
+    (memo) => matchesQuery(memo, state.query) && (!state.tag || (memo.tags || []).includes(state.tag)) && isMarkedToday(memo.todayOn)
+  ).length;
   for (const chip of el.statusChips.querySelectorAll('.chip')) {
+    if (chip.dataset.today) {
+      chip.setAttribute('aria-pressed', String(state.todayOnly));
+      const todayBadge = chip.querySelector('b');
+      if (todayBadge) todayBadge.textContent = String(todayCount);
+      continue;
+    }
     const key = chip.dataset.status;
     chip.setAttribute('aria-pressed', String(state.status === key));
     const badge = chip.querySelector('b');
@@ -228,15 +282,115 @@ function render() {
   }
 
   const tags = topTags(state.memos.filter((memo) => matchesQuery(memo, state.query)));
-  el.tagChips.innerHTML = tags
-    .map(
-      (tag) =>
-        `<button class="chip" type="button" data-tag="${escapeHtml(tag)}" aria-pressed="${state.tag === tag}">#${escapeHtml(tag)}</button>`
-    )
-    .join('');
+  if (state.tag && !tags.includes(state.tag)) tags.unshift(state.tag);
+  el.tagChips.innerHTML = tags.map((tag) => tagButton(tag, state.tag === tag)).join('');
+  notebook.update();
 }
 
 /* ---------------- sheet ---------------- */
+
+/* 编辑草稿：输入时防抖暂存到 localStorage，误触遮罩/X/Esc 关闭后可恢复。 */
+
+function readJsonMap(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeJsonMap(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) {
+    /* storage may be disabled or full */
+  }
+}
+
+function draftKey(memo) {
+  return memo ? memo.id : 'new';
+}
+
+function pruneDrafts() {
+  const drafts = readJsonMap(DRAFT_KEY);
+  const now = Date.now();
+  let changed = false;
+  for (const [key, entry] of Object.entries(drafts)) {
+    if (!entry || typeof entry.savedAt !== 'number' || now - entry.savedAt > DRAFT_TTL_MS) {
+      delete drafts[key];
+      changed = true;
+    }
+  }
+  if (changed) writeJsonMap(DRAFT_KEY, drafts);
+}
+
+function storedDraft(key) {
+  const entry = readJsonMap(DRAFT_KEY)[key];
+  if (!entry || typeof entry.savedAt !== 'number' || Date.now() - entry.savedAt > DRAFT_TTL_MS) return null;
+  return entry;
+}
+
+function removeStoredDraft(key) {
+  const drafts = readJsonMap(DRAFT_KEY);
+  if (Object.prototype.hasOwnProperty.call(drafts, key)) {
+    delete drafts[key];
+    writeJsonMap(DRAFT_KEY, drafts);
+  }
+}
+
+function draftSnapshot(source) {
+  return JSON.stringify({
+    content: source.content,
+    tags: source.tags,
+    priority: source.priority,
+    status: source.status,
+    attachments: (source.attachments || []).filter((item) => item && item.id && !item.uploading).map((item) => item.id),
+    pinned: Boolean(source.pinned),
+    remindAt: source.remindAt || ''
+  });
+}
+
+function isDraftDirty() {
+  return Boolean(draft) && draftSnapshot(draft) !== draft.baseline;
+}
+
+function persistDraftNow() {
+  if (!draft) return;
+  const key = draftKey(draft.memo);
+  if (!isDraftDirty()) {
+    removeStoredDraft(key);
+    return;
+  }
+  const drafts = readJsonMap(DRAFT_KEY);
+  drafts[key] = {
+    content: draft.content,
+    tags: draft.tags,
+    priority: draft.priority,
+    status: draft.status,
+    attachments: draft.attachments.filter((item) => item && item.id && !item.uploading).map((item) => ({ id: item.id })),
+    pinned: Boolean(draft.pinned),
+    remindAt: draft.remindAt || '',
+    savedAt: Date.now()
+  };
+  writeJsonMap(DRAFT_KEY, drafts);
+}
+
+function scheduleDraftSave() {
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    draftSaveTimer = 0;
+    persistDraftNow();
+  }, DRAFT_DEBOUNCE_MS);
+}
+
+function flushDraftTimer() {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = 0;
+  }
+}
 
 function openSheet(html) {
   el.sheet.innerHTML = html;
@@ -246,11 +400,37 @@ function openSheet(html) {
 }
 
 function closeSheet() {
+  flushDraftTimer();
   el.sheet.classList.add('hidden');
   el.sheet.innerHTML = '';
   el.backdrop.classList.add('hidden');
   document.body.classList.remove('sheet-open');
   draft = null;
+}
+
+// 遮罩、X、Esc：有改动则暂存草稿并提示；显式「取消」才丢弃草稿。
+function stashDraftAndClose() {
+  if (draft) {
+    flushDraftTimer();
+    const dirty = isDraftDirty();
+    const key = draftKey(draft.memo);
+    if (dirty) {
+      persistDraftNow();
+      closeSheet();
+      toast('草稿已暂存，下次打开可继续');
+      return;
+    }
+    removeStoredDraft(key);
+  }
+  closeSheet();
+}
+
+function cancelComposer() {
+  if (draft) {
+    flushDraftTimer();
+    removeStoredDraft(draftKey(draft.memo));
+  }
+  closeSheet();
 }
 
 function openConfirm({ title, message, confirmLabel = '确定' }) {
@@ -278,15 +458,47 @@ function openConfirm({ title, message, confirmLabel = '确定' }) {
   });
 }
 
-function openComposer(memo) {
-  draft = {
+function baseDraft(memo) {
+  return {
     memo: memo || null,
     content: memo ? memo.content : '',
     tags: memo ? (memo.tags || []).join(' ') : '',
     priority: memo ? memo.priority : 'unimportant',
     status: memo ? memo.status : 'not_started',
-    attachments: memo ? (memo.attachmentIds || []).map((id) => ({ id, uploading: false })) : []
+    attachments: memo ? (memo.attachmentIds || []).map((id) => ({ id, uploading: false })) : [],
+    pinned: memo ? Boolean(memo.pinned) : false,
+    remindAt: memo ? (memo.remindAt || '') : ''
   };
+}
+
+function restoreDraft(base, stored) {
+  return {
+    ...base,
+    content: typeof stored.content === 'string' ? stored.content : base.content,
+    tags: typeof stored.tags === 'string' ? stored.tags : base.tags,
+    priority: stored.priority === 'important' ? 'important' : 'unimportant',
+    status: ['not_started', 'in_progress', 'completed'].includes(stored.status) ? stored.status : base.status,
+    attachments: Array.isArray(stored.attachments)
+      ? stored.attachments.filter((item) => item && item.id).map((item) => ({ id: item.id, uploading: false }))
+      : base.attachments,
+    pinned: Boolean(stored.pinned),
+    remindAt: typeof stored.remindAt === 'string' ? stored.remindAt : ''
+  };
+}
+
+function openComposer(memo, options = {}) {
+  const base = baseDraft(memo);
+  const baseline = draftSnapshot(base);
+  draft = { ...base, baseline, restored: false };
+  const stored = options.ignoreStored ? null : storedDraft(draftKey(memo));
+  if (stored) {
+    const restored = { ...restoreDraft(base, stored), baseline, restored: true };
+    if (draftSnapshot(restored) !== baseline) {
+      draft = restored;
+    } else {
+      removeStoredDraft(draftKey(memo));
+    }
+  }
   openSheet(composerHTML(draft));
   const textarea = $('#compose-content');
   const tagsInput = $('#compose-tags');
@@ -297,12 +509,47 @@ function openComposer(memo) {
   textarea.addEventListener('input', () => {
     draft.content = textarea.value;
     autoGrow();
+    scheduleDraftSave();
   });
   tagsInput.addEventListener('input', () => {
     draft.tags = tagsInput.value;
+    scheduleDraftSave();
   });
   autoGrow();
   if (!memo) setTimeout(() => textarea.focus(), 80);
+}
+
+function updatePinUI() {
+  const button = $('#toggle-pin');
+  if (!button || !draft) return;
+  const pinned = Boolean(draft.pinned);
+  button.setAttribute('aria-pressed', String(pinned));
+  button.classList.toggle('on', pinned);
+  const label = button.querySelector('.switch-label');
+  if (label) label.textContent = pinned ? '已置顶，排在列表最前' : '置顶到列表最前';
+  scheduleDraftSave();
+}
+
+function setDraftReminder(iso) {
+  if (!draft) return;
+  draft.remindAt = iso || '';
+  const input = $('#compose-remind');
+  if (input) input.value = toDatetimeLocalValue(draft.remindAt);
+  const hint = $('#remind-hint');
+  if (hint) hint.textContent = draft.remindAt ? `已设：${formatReminderTime(draft.remindAt)}` : '到时间后，页面打开时会在应用内提醒';
+  const clearButton = $('#clear-remind');
+  if (clearButton) clearButton.classList.toggle('hidden', !draft.remindAt);
+  if (draft.remindAt) requestNotifyPermission();
+  scheduleDraftSave();
+}
+
+function discardRestoredDraft() {
+  if (!draft) return;
+  const memo = draft.memo;
+  flushDraftTimer();
+  removeStoredDraft(draftKey(memo));
+  openComposer(memo, { ignoreStored: true });
+  toast('已清除草稿');
 }
 
 async function openTrash() {
@@ -342,10 +589,10 @@ function applyReceipt(id, receipt, patch) {
   render();
 }
 
-async function patchMemo(memo, patch, successText) {
+async function patchMemo(memo, patch, successText, localPatch) {
   try {
     const receipt = await api.patchMemo(memo.id, { baseVersion: memo.version, ...patch });
-    applyReceipt(memo.id, receipt, patch);
+    applyReceipt(memo.id, receipt, localPatch || patch);
     if (successText) toast(successText);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
@@ -366,6 +613,12 @@ async function cycleStatus(memo) {
 async function togglePriority(memo) {
   const next = memo.priority === 'important' ? 'unimportant' : 'important';
   await patchMemo(memo, { priority: next }, next === 'important' ? '已标为重要' : '已取消重要');
+}
+
+async function toggleToday(memo) {
+  const marked = isMarkedToday(memo.todayOn);
+  const next = marked ? '' : localToday();
+  await patchMemo(memo, { todayOn: next }, marked ? '已移出今日待办' : '已加入今日待办', { todayOn: next || null });
 }
 
 async function removeMemo(memo) {
@@ -451,6 +704,7 @@ async function addFiles(files) {
       toast(err.message || '图片上传失败', 'error');
     }
     renderAttachments();
+    scheduleDraftSave();
   }
 }
 
@@ -473,23 +727,29 @@ async function saveDraft() {
     button.textContent = '保存中…';
   }
   try {
+    const remindAt = draft.remindAt || '';
+    const pinned = Boolean(draft.pinned);
     if (draft.memo) {
-      const receipt = await api.patchMemo(draft.memo.id, {
-        baseVersion: draft.memo.version,
+      const patch = {
         content,
         priority: draft.priority,
         status: draft.status,
         attachmentIds,
-        tags: tags.length ? tags : ['TODO']
-      });
-      applyReceipt(draft.memo.id, receipt, { content, priority: draft.priority, status: draft.status, attachmentIds, tags: tags.length ? tags : ['TODO'] });
+        tags: tags.length ? tags : ['TODO'],
+        pinned,
+        remindAt
+      };
+      const receipt = await api.patchMemo(draft.memo.id, { baseVersion: draft.memo.version, ...patch });
+      removeStoredDraft(draftKey(draft.memo));
+      applyReceipt(draft.memo.id, receipt, { ...patch, remindAt: remindAt || null });
       closeSheet();
       toast('已保存');
       refresh({ silent: true });
     } else {
-      const payload = { content, priority: draft.priority, status: draft.status, attachmentIds };
+      const payload = { content, priority: draft.priority, status: draft.status, attachmentIds, pinned, remindAt };
       if (tags.length) payload.tags = tags;
       await api.createMemo(payload);
+      removeStoredDraft('new');
       invalidateRefresh();
       closeSheet();
       toast('已添加');
@@ -522,6 +782,111 @@ async function saveDraft() {
   }
 }
 
+/* ---------------- reminders ---------------- */
+
+function requestNotifyPermission() {
+  if (typeof Notification === 'undefined') return;
+  if (Notification.permission !== 'default') return;
+  try {
+    const result = Notification.requestPermission();
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch (_) {
+    /* 旧浏览器回调式实现不支持时忽略 */
+  }
+}
+
+function reminderKey(memo) {
+  return `${memo.id}|${memo.remindAt}`;
+}
+
+function reminderText(memo) {
+  const text = String(memo.content || '').trim().replace(/\s+/g, ' ');
+  if (!text) return '有一条待办到时间了';
+  return text.length > 60 ? `${text.slice(0, 60)}…` : text;
+}
+
+function notifyReminders(due) {
+  if (!due.length) return;
+  const first = reminderText(due[0]);
+  const message = due.length > 1 ? `${first}（另有 ${due.length - 1} 条）` : first;
+  toast(`⏰ 提醒：${message}`, 'remind');
+}
+
+function showSystemNotification(memo) {
+  try {
+    const notice = new Notification('专注备忘提醒', { body: reminderText(memo), tag: reminderKey(memo) });
+    notice.onclick = () => {
+      window.focus();
+      notice.close();
+    };
+    return true;
+  } catch (_) {
+    // Android Chrome 等不允许页面直接构造 Notification（需 Service Worker），视为不可用
+    return false;
+  }
+}
+
+function checkReminders() {
+  if (!state.authenticated) return;
+  const now = Date.now();
+  const fired = readJsonMap(FIRED_KEY);
+  const due = [];
+  for (const memo of state.memos) {
+    if (!memo.remindAt || memo.status === 'completed' || memo.deleted) continue;
+    const at = Date.parse(memo.remindAt);
+    if (!Number.isFinite(at) || at > now) continue;
+    if (fired[reminderKey(memo)]) continue;
+    due.push(memo);
+  }
+  if (!due.length) return;
+  const visible = document.visibilityState === 'visible';
+  const notified = [];
+  if (visible) {
+    notified.push(...due);
+    notifyReminders(due);
+  } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    for (const memo of due) {
+      if (showSystemNotification(memo)) notified.push(memo);
+    }
+  }
+  // 页面在后台且无法弹系统通知时不记为已提醒，等回到前台再提示。
+  if (!notified.length) return;
+  for (const memo of notified) fired[reminderKey(memo)] = now;
+  for (const [key, at] of Object.entries(fired)) {
+    if (typeof at !== 'number' || now - at > FIRED_TTL_MS) delete fired[key];
+  }
+  writeJsonMap(FIRED_KEY, fired);
+  render();
+}
+
+// 用链式 setTimeout 定时检查本地到期提醒（不发网络请求），只在页面打开期间生效。
+function scheduleReminderCheck(delay = REMINDER_CHECK_MS) {
+  clearTimeout(reminderTimer);
+  reminderTimer = setTimeout(() => {
+    try {
+      checkReminders();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      // 即使本次检查抛异常也继续预约下一次，避免后续提醒全部失效
+      scheduleReminderCheck();
+    }
+  }, delay);
+}
+
+let dayTimer = 0;
+
+// 到本地零点重绘一次，让「今日」标记与筛选跨天自动失效。
+function scheduleDayTick() {
+  clearTimeout(dayTimer);
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1, 0);
+  dayTimer = setTimeout(() => {
+    render();
+    scheduleDayTick();
+  }, Math.max(1000, next.getTime() - now.getTime()));
+}
+
 /* ---------------- events ---------------- */
 
 function bindEvents() {
@@ -552,6 +917,12 @@ function bindEvents() {
   el.statusChips.addEventListener('click', (event) => {
     const chip = event.target.closest('.chip');
     if (!chip) return;
+    if (chip.dataset.today) {
+      state.todayOnly = !state.todayOnly;
+      state.limit = PAGE_SIZE;
+      render();
+      return;
+    }
     state.status = chip.dataset.status;
     state.limit = PAGE_SIZE;
     writePref('fm-web-status', state.status);
@@ -590,11 +961,11 @@ function bindEvents() {
       /* ignore, still show login */
     }
     state.metaLoaded = false;
-    showLogin('已退出登录。');
+    showLogin('已退出登录。', { clearDrafts: true });
   });
   el.sync.addEventListener('click', () => refresh());
 
-  el.list.addEventListener('click', async (event) => {
+  el.app.addEventListener('click', async (event) => {
     const actionEl = event.target.closest('[data-action]');
     if (!actionEl) return;
     if (actionEl.dataset.action === 'load-more') {
@@ -602,11 +973,20 @@ function bindEvents() {
       render();
       return;
     }
-    const card = event.target.closest('.memo');
+    const card = event.target.closest('.note-row, .reader');
     if (!card) return;
     const memo = state.memos.find((item) => item.id === card.dataset.id);
     if (!memo) return;
     switch (actionEl.dataset.action) {
+      case 'open-link':
+        // 正文里的网址：交给浏览器在新标签页打开，不触发编辑。
+        break;
+      case 'copy-path':
+        await copyPath(actionEl.dataset.path);
+        break;
+      case 'today':
+        await toggleToday(memo);
+        break;
       case 'copy':
         await copyMemo(memo);
         break;
@@ -624,14 +1004,13 @@ function bindEvents() {
         break;
       case 'tag':
         state.tag = state.tag === actionEl.dataset.tag ? '' : actionEl.dataset.tag;
+        state.limit = PAGE_SIZE;
         render();
+        notebook.back();
         break;
-      case 'expand': {
-        const text = card.querySelector('.content-text');
-        const clamped = text.classList.toggle('clamped');
-        actionEl.textContent = clamped ? '展开全文' : '收起';
+      case 'select':
+        notebook.select(memo, true);
         break;
-      }
       case 'preview':
         el.viewerImg.src = actionEl.dataset.src;
         el.viewer.classList.remove('hidden');
@@ -651,13 +1030,32 @@ function bindEvents() {
         for (const button of segment.closest('.segmented').querySelectorAll('button')) {
           button.setAttribute('aria-pressed', String(button === segment));
         }
+        scheduleDraftSave();
       }
       return;
     }
     if (!actionEl) return;
     switch (actionEl.dataset.action) {
       case 'close-sheet':
-        closeSheet();
+        stashDraftAndClose();
+        break;
+      case 'cancel-compose':
+        cancelComposer();
+        break;
+      case 'discard-draft':
+        discardRestoredDraft();
+        break;
+      case 'toggle-pin':
+        if (draft) {
+          draft.pinned = !draft.pinned;
+          updatePinUI();
+        }
+        break;
+      case 'remind-preset':
+        setDraftReminder(actionEl.dataset.iso || '');
+        break;
+      case 'clear-remind':
+        setDraftReminder('');
         break;
       case 'save':
         await saveDraft();
@@ -676,6 +1074,7 @@ function bindEvents() {
           } else {
             draft.attachments.splice(index, 1);
             renderAttachments();
+            scheduleDraftSave();
           }
         }
         break;
@@ -701,10 +1100,15 @@ function bindEvents() {
     if (event.target.id === 'attach-input') {
       addFiles([...event.target.files]);
       event.target.value = '';
+    } else if (event.target.id === 'compose-remind') {
+      const value = fromDatetimeLocalValue(event.target.value);
+      // 与桌面端一致：空值不清除提醒，只有「清除提醒」按钮才会清空；把输入框恢复为当前已设提醒
+      if (value) setDraftReminder(value);
+      else if (draft && draft.remindAt) event.target.value = toDatetimeLocalValue(draft.remindAt);
     }
   });
 
-  el.backdrop.addEventListener('click', closeSheet);
+  el.backdrop.addEventListener('click', stashDraftAndClose);
   $('#viewer-close').addEventListener('click', () => el.viewer.classList.add('hidden'));
   el.viewer.addEventListener('click', (event) => {
     if (event.target === el.viewer) el.viewer.classList.add('hidden');
@@ -715,13 +1119,15 @@ function bindEvents() {
     if (!el.viewer.classList.contains('hidden')) {
       el.viewer.classList.add('hidden');
     } else if (!el.sheet.classList.contains('hidden')) {
-      closeSheet();
+      stashDraftAndClose();
     }
   });
 
   // 只在回到前台时补一次拉取；页面停留期间不再定时轮询，改动由手动点状态条触发。
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !state.authenticated) return;
+    render();
+    checkReminders();
     if (Date.now() - lastRefreshAt < FOREGROUND_REFRESH_GAP_MS) return;
     refresh({ silent: true });
   });

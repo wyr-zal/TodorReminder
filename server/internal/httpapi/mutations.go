@@ -45,7 +45,7 @@ func (s *Server) patchMemo(w http.ResponseWriter, r *http.Request) {
 	}
 	for k, v := range fields {
 		switch k {
-		case "baseVersion", "content", "type", "priority", "status", "tags", "attachmentIds", "deleted":
+		case "baseVersion", "content", "type", "priority", "status", "tags", "attachmentIds", "deleted", "pinned", "todayOn", "remindAt":
 		default:
 			fail(w, 422, "invalid_request", "Unknown field")
 			return
@@ -83,6 +83,12 @@ func validPatch(p store.PatchMemoRequest) bool {
 		return false
 	}
 	if p.Deleted != nil && *p.Deleted {
+		return false
+	}
+	if p.TodayOn != nil && !validTodayOn(*p.TodayOn) {
+		return false
+	}
+	if p.RemindAt != nil && !validRemindAt(*p.RemindAt) {
 		return false
 	}
 	if p.AttachmentIDs != nil {

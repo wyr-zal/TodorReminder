@@ -160,11 +160,26 @@ func (s *MySQL) CreateMemo(ctx context.Context, operation string, input CreateMe
 		}
 		tags, _ := json.Marshal(input.Tags)
 		attachments, _ := json.Marshal(input.AttachmentIDs)
+		var todayValue, remindValue any
+		if input.TodayOn != nil && *input.TodayOn != "" {
+			t, parseErr := time.Parse("2006-01-02", *input.TodayOn)
+			if parseErr != nil {
+				return nil, ErrInvalidMemo
+			}
+			todayValue = t
+		}
+		if input.RemindAt != nil && *input.RemindAt != "" {
+			t, parseErr := time.Parse(time.RFC3339Nano, *input.RemindAt)
+			if parseErr != nil {
+				return nil, ErrInvalidMemo
+			}
+			remindValue = t.UTC().Truncate(time.Millisecond)
+		}
 		device := input.DeviceID
 		if device == "" {
 			device = "api"
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO memos (id, content, type, priority, status, tags, attachment_ids, created_at, updated_at, completed_at, device_id, version, deleted, purged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0)`, id, input.Content, input.Type, input.Priority, input.Status, string(tags), string(attachments), created, updated, completed, device)
+		_, err := tx.ExecContext(ctx, `INSERT INTO memos (id, content, type, priority, status, tags, attachment_ids, pinned, today_on, remind_at, created_at, updated_at, completed_at, device_id, version, deleted, purged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0)`, id, input.Content, input.Type, input.Priority, input.Status, string(tags), string(attachments), input.Pinned, todayValue, remindValue, created, updated, completed, device)
 		if duplicate(err) {
 			return nil, ErrMemoExists
 		}

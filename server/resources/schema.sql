@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS memos (
  version BIGINT UNSIGNED NOT NULL DEFAULT 1,
  deleted TINYINT(1) NOT NULL DEFAULT 0,
  purged TINYINT(1) NOT NULL DEFAULT 0,
+ pinned TINYINT(1) NOT NULL DEFAULT 0,
+ today_on DATE NULL,
+ remind_at DATETIME(3) NULL,
  KEY idx_memo_status (deleted, status),
  KEY idx_memo_priority (deleted, priority)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

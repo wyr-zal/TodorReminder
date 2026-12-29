@@ -56,6 +56,12 @@ func normalize(input *store.CreateMemoRequest) bool {
 	if len(input.Tags) == 0 {
 		input.Tags = []string{"TODO"}
 	}
+	if input.TodayOn != nil && !validTodayOn(*input.TodayOn) {
+		return false
+	}
+	if input.RemindAt != nil && !validRemindAt(*input.RemindAt) {
+		return false
+	}
 	if input.AttachmentIDs == nil {
 		input.AttachmentIDs = []string{}
 	}
@@ -71,6 +77,22 @@ func normalize(input *store.CreateMemoRequest) bool {
 	input.Type = typeValue
 	return strings.TrimSpace(input.Content) != "" || len(input.AttachmentIDs) > 0
 }
+func validTodayOn(value string) bool {
+	if value == "" {
+		return true
+	}
+	parsed, err := time.Parse("2006-01-02", value)
+	return err == nil && parsed.Year() >= 1000 && parsed.Year() <= 9999 && parsed.Format("2006-01-02") == value
+}
+
+func validRemindAt(value string) bool {
+	if value == "" {
+		return true
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	return err == nil && parsed.Year() >= 1000 && parsed.Year() <= 9999
+}
+
 func (s *Server) createMemo(w http.ResponseWriter, r *http.Request) {
 	operation, ok := operationID(w, r)
 	if !ok {

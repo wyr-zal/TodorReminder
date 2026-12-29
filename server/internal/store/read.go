@@ -15,7 +15,7 @@ func (s *MySQL) Meta(ctx context.Context) (Meta, error) {
 	return m, err
 }
 
-const memoColumns = "id, content, type, priority, status, tags, attachment_ids, created_at, updated_at, completed_at, device_id, version, deleted, purged"
+const memoColumns = "id, content, type, priority, status, tags, attachment_ids, pinned, today_on, remind_at, created_at, updated_at, completed_at, device_id, version, deleted, purged"
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -23,10 +23,18 @@ func scanMemo(row rowScanner) (Memo, error) {
 	var m Memo
 	var tags, ids []byte
 	var created, updated time.Time
-	var completed sql.NullTime
-	err := row.Scan(&m.ID, &m.Content, &m.Type, &m.Priority, &m.Status, &tags, &ids, &created, &updated, &completed, &m.DeviceID, &m.Version, &m.Deleted, &m.Purged)
+	var completed, todayOn, remindAt sql.NullTime
+	err := row.Scan(&m.ID, &m.Content, &m.Type, &m.Priority, &m.Status, &tags, &ids, &m.Pinned, &todayOn, &remindAt, &created, &updated, &completed, &m.DeviceID, &m.Version, &m.Deleted, &m.Purged)
 	if err != nil {
 		return m, err
+	}
+	if todayOn.Valid {
+		v := todayOn.Time.Format("2006-01-02")
+		m.TodayOn = &v
+	}
+	if remindAt.Valid {
+		v := remindAt.Time.UTC().Format(time.RFC3339Nano)
+		m.RemindAt = &v
 	}
 	if err = json.Unmarshal(tags, &m.Tags); err != nil {
 		return m, err

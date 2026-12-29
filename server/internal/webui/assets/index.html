@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#4f46e5">
+<meta name="theme-color" content="#f5f7f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#19231f" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <meta name="format-detection" content="telephone=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,6 +14,7 @@
 <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/assets/styles.css">
+<link rel="stylesheet" href="/assets/notebook.css">
 </head>
 <body>
 <svg class="sprite" aria-hidden="true" focusable="false">
@@ -29,18 +31,31 @@
   <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></symbol>
   <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M6 18l-1.4 1.4M19.4 4.6 18 6"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9Z"/><path d="M10 19a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-logo" viewBox="0 0 36 36"><g fill="none" stroke="none"><rect x="2" y="5" width="28" height="29" rx="8" transform="rotate(-8 16 20)" fill="#a1c2ae"/><rect x="5" y="2" width="29" height="29" rx="8" fill="#216451"/><path d="m12 17 5 5 10-11" stroke="#fffef8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13 6.4 5h11.2l3.4 8v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M3 13h5l2 2.5h4l2-2.5h5"/></symbol>
+  <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/></symbol>
+  <symbol id="i-progress" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" stroke="none" d="M12 6a6 6 0 0 1 0 12z"/></symbol>
+  <symbol id="i-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M4 12h17"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5.5h18M3 12h18M3 18.5h12"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M10 3 6 21M18 3l-4 18M4 8h17M3 16h17"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 0 1-1-9.8 6.6 6.6 0 0 1 12.7 1.1A4.4 4.4 0 0 1 18 18h-1"/><path d="m8 14 3 3 5-5"/></symbol>
+  <symbol id="i-feather" viewBox="0 0 24 24"><path d="M20.8 3.2c-6 .1-12.2 2-15.1 7.2l-.5 4.4L3 21l4-4c6 .2 10-3 11-6h-4l5-2c1.1-2.3 1.5-4 1.8-5.8Z"/><path d="m6 17 7-7"/></symbol>
 </svg>
 
 <div id="boot" class="boot">
-  <div class="boot-mark">专</div>
+  <svg class="boot-mark"><use href="#i-logo"/></svg>
   <p>正在连接…</p>
 </div>
 
 <section id="login" class="login hidden">
   <div class="login-card">
-    <div class="login-mark">专</div>
+    <svg class="login-mark"><use href="#i-logo"/></svg>
     <h1>专注备忘录</h1>
-    <p class="login-sub">手机网页版 · 与桌面端同步</p>
+    <p class="login-sub">登录后，与桌面端同步待办</p>
     <form id="login-form" novalidate>
       <label class="field-label" for="password">访问口令</label>
       <input id="password" class="text-input" type="password" name="password" autocomplete="current-password"
@@ -54,56 +69,59 @@
 </section>
 
 <section id="app" class="app hidden">
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark">专</span>
-      <div class="brand-text">
-        <h1>专注备忘录</h1>
-        <p id="sync-status" class="sync-status" title="点击手动刷新"><span class="dot"></span><span id="sync-text">已同步</span></p>
+  <div class="veil" id="rail-veil"></div>
+  <aside class="rail" id="rail" aria-label="待办导航">
+    <header class="brand">
+      <svg class="logo"><use href="#i-logo"/></svg>
+      <h1>专注备忘</h1>
+      <button type="button" id="rail-close" class="icon-btn compact-nav" aria-label="关闭导航"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <button id="btn-new" class="btn primary add-note" type="button" aria-keyshortcuts="N">
+      <svg><use href="#i-plus"/></svg>新建待办<kbd>N</kbd>
+    </button>
+    <nav class="rail-filters" aria-label="筛选">
+      <div id="status-chips" class="chips">
+        <button class="chip" data-status="all" type="button"><svg><use href="#i-inbox"/></svg>全部待办<b></b></button>
+        <button class="chip chip-today" data-today="1" type="button" title="只看今日待办"><svg><use href="#i-sun"/></svg>今日<b></b></button>
+        <button class="chip" data-status="in_progress" type="button"><svg><use href="#i-progress"/></svg>进行中<b></b></button>
+        <button class="chip" data-status="not_started" type="button"><svg><use href="#i-circle"/></svg>未开始<b></b></button>
+        <button class="chip" data-status="completed" type="button"><svg><use href="#i-done"/></svg>已完成<b></b></button>
+      </div>
+      <h2 class="rail-caption">标签</h2>
+      <div id="tag-chips" class="chips tag-chips"></div>
+    </nav>
+    <footer class="rail-bottom">
+      <button id="btn-trash" class="rail-btn" type="button"><svg><use href="#i-trash"/></svg>回收站</button>
+      <div class="account-row">
+        <button id="sync-status" class="sync-status" type="button" title="点击手动刷新"><svg><use href="#i-cloud"/></svg><span id="sync-text">已同步</span></button>
+        <button id="btn-logout" class="icon-btn" type="button" aria-label="退出登录" title="退出登录"><svg><use href="#i-logout"/></svg></button>
+      </div>
+    </footer>
+  </aside>
+  <section class="inbox" aria-label="待办列表">
+    <header class="inbox-head">
+      <div class="inbox-line">
+        <button type="button" id="rail-open" aria-controls="rail" aria-expanded="false" class="icon-btn compact-nav" aria-label="打开导航"><svg><use href="#i-menu"/></svg></button>
+        <h2 id="list-title">全部待办</h2>
+        <button id="btn-sort" class="sort-btn" type="button" title="切换排序"><svg><use href="#i-sort"/></svg><span id="sort-label">最新</span></button>
+      </div>
+      <label class="search" for="search">
+        <svg><use href="#i-search"/></svg>
+        <input id="search" type="search" placeholder="搜索待办或标签" aria-label="搜索待办或标签" aria-keyshortcuts="/" autocomplete="off" enterkeyhint="search"><kbd>/</kbd>
+      </label>
+      <div id="quick-tags" class="quick-tags compact-nav"></div>
+    </header>
+    <div class="inbox-scroll">
+      <div id="list" class="list" aria-live="polite"></div>
+      <div id="empty" class="empty hidden">
+        <div class="empty-mark"><svg><use href="#i-inbox"/></svg></div>
+        <p id="empty-title">还没有待办</p>
+        <p id="empty-sub" class="muted">点击 + 新建待办</p>
       </div>
     </div>
-    <div class="top-actions">
-      <button id="btn-trash" class="icon-btn" type="button" aria-label="回收站" title="回收站">
-        <svg><use href="#i-trash"/></svg>
-      </button>
-      <button id="btn-logout" class="icon-btn" type="button" aria-label="退出登录" title="退出登录">
-        <svg><use href="#i-logout"/></svg>
-      </button>
-    </div>
-  </header>
-
-  <div class="toolbar">
-    <label class="search" for="search">
-      <svg><use href="#i-search"/></svg>
-      <input id="search" type="search" placeholder="搜索正文或 #标签" autocomplete="off" enterkeyhint="search">
-    </label>
-    <button id="btn-sort" class="sort-btn" type="button" title="切换排序">
-      <svg><use href="#i-sort"/></svg>
-      <span id="sort-label">最新</span>
-    </button>
-  </div>
-
-  <nav class="filters" aria-label="筛选">
-    <div id="status-chips" class="chips">
-      <button class="chip" data-status="all" type="button">全部 <b></b></button>
-      <button class="chip" data-status="in_progress" type="button">进行中 <b></b></button>
-      <button class="chip" data-status="not_started" type="button">未开始 <b></b></button>
-      <button class="chip" data-status="completed" type="button">已完成 <b></b></button>
-    </div>
-    <div id="tag-chips" class="chips tag-chips"></div>
-  </nav>
-
-  <main id="list" class="list" aria-live="polite"></main>
-
-  <div id="empty" class="empty hidden">
-    <div class="empty-mark">✳</div>
-    <p id="empty-title">还没有待办</p>
-    <p id="empty-sub" class="muted">点右下角 + 新建一条</p>
-  </div>
-
-  <button id="btn-new" class="fab" type="button" aria-label="新建待办">
-    <svg><use href="#i-plus"/></svg>
-  </button>
+    <button id="add-small" class="compact-nav icon-btn" type="button" aria-label="新建待办"><svg><use href="#i-plus"/></svg></button>
+  </section>
+  <main id="detail" class="detail" aria-label="待办详情"></main>
 </section>
 
 <div id="backdrop" class="backdrop hidden"></div>

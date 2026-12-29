@@ -130,3 +130,40 @@ func TestCreateMemoInfersImageTypeFromAttachments(t *testing.T) {
 		t.Fatalf("attachment type was not inferred: code=%d type=%q body=%s", w.Code, repo.input.Type, w.Body.String())
 	}
 }
+
+func TestMemoMarkerFieldsValidateAndPassThrough(t *testing.T) {
+	s, repo := harness(t)
+	w := request(s, "POST", "/api/v1/memos", `{"content":"hello","pinned":true,"todayOn":"2026-12-29","remindAt":"2026-12-29T10:30:00.000Z"}`, testOp)
+	if w.Code != 201 || !repo.input.Pinned || repo.input.TodayOn == nil || *repo.input.TodayOn != "2026-12-29" || repo.input.RemindAt == nil || *repo.input.RemindAt != "2026-12-29T10:30:00.000Z" {
+		t.Fatalf("marker fields were not passed through: code=%d input=%+v body=%s", w.Code, repo.input, w.Body.String())
+	}
+	for _, body := range []string{
+		`{"content":"hello","todayOn":"2026-13-40"}`,
+		`{"content":"hello","todayOn":"2026-1-2"}`,
+		`{"content":"hello","todayOn":"0000-01-01"}`,
+		`{"content":"hello","remindAt":"tomorrow"}`,
+		`{"content":"hello","remindAt":"0001-01-01T00:00:00Z"}`,
+	} {
+		w = request(s, "POST", "/api/v1/memos", body, testOp)
+		if w.Code != 422 {
+			t.Fatalf("invalid marker accepted: code=%d body=%s", w.Code, body)
+		}
+	}
+	for _, patch := range []string{
+		`{"baseVersion":"1","todayOn":"2026-13-40"}`,
+		`{"baseVersion":"1","todayOn":"0000-01-01"}`,
+		`{"baseVersion":"1","remindAt":"tomorrow"}`,
+		`{"baseVersion":"1","remindAt":"0001-01-01T00:00:00Z"}`,
+		`{"baseVersion":"1","pinned":"yes"}`,
+	} {
+		w = request(s, "PATCH", "/api/v1/memos/"+testID, patch, testOp)
+		if w.Code != 422 {
+			t.Fatalf("invalid marker patch accepted: code=%d body=%s", w.Code, patch)
+		}
+	}
+	// 空字符串用于清空可空字段，应通过校验并进入存储层。
+	w = request(s, "PATCH", "/api/v1/memos/"+testID, `{"baseVersion":"1","todayOn":"","remindAt":"","pinned":true}`, testOp)
+	if w.Code != 200 {
+		t.Fatalf("clearing marker fields rejected: code=%d body=%s", w.Code, w.Body.String())
+	}
+}
