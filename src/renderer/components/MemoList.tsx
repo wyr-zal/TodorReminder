@@ -4,6 +4,7 @@ import { useMemoStore } from '../store/memoStore'
 import type { Memo } from '../../shared/types'
 import { sortMemos } from '../utils/memoSort'
 import { matchesMemoSearch } from '../utils/memoSearch'
+import { isMarkedToday } from '../utils/today'
 import MemoItem from './MemoItem'
 import FilterBar from './FilterBar'
 
@@ -20,6 +21,7 @@ function MemoList({ focusedMemoId, onFocusMemoChange }: MemoListProps) {
     filter,
     priorityFilter,
     tagFilter,
+    todayFilter,
     sortOrder,
     isSearchOpen,
     searchQuery,
@@ -30,6 +32,8 @@ function MemoList({ focusedMemoId, onFocusMemoChange }: MemoListProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const [showScrollTop, setShowScrollTop] = useState(false)
+  // 时间基准：跨天让「今日」自动失效，到点让提醒胶囊变为「已到提醒」
+  const [timeTick, setTimeTick] = useState(() => Date.now())
   const [focusSnapshot, setFocusSnapshot] = useState<{ ids: string[]; scrollTop: number } | null>(null)
   const [editingMemos, setEditingMemos] = useState<Record<string, Memo>>({})
   const scrollAnimRef = useRef<number | null>(null)
@@ -56,6 +60,18 @@ function MemoList({ focusedMemoId, onFocusMemoChange }: MemoListProps) {
 
   const hasActiveSearch = isSearchOpen && searchQuery.trim().length > 0
 
+  useEffect(() => {
+    const bump = () => setTimeTick(Date.now())
+    const timer = setInterval(bump, 30_000)
+    document.addEventListener('visibilitychange', bump)
+    window.addEventListener('focus', bump)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', bump)
+      window.removeEventListener('focus', bump)
+    }
+  }, [])
+
   const filteredMemos = useMemo(() => {
     return memos.filter((memo) => {
       if (memo.deleted) return false
@@ -63,9 +79,10 @@ function MemoList({ focusedMemoId, onFocusMemoChange }: MemoListProps) {
       if (filter !== 'all' && memo.status !== filter) return false
       if (priorityFilter !== 'all' && memo.priority !== priorityFilter) return false
       if (tagFilter && !(memo.tags || []).includes(tagFilter)) return false
+      if (todayFilter && !isMarkedToday(memo.todayOn)) return false
       return true
     })
-  }, [filter, hasActiveSearch, memos, priorityFilter, searchQuery, tagFilter])
+  }, [filter, hasActiveSearch, memos, priorityFilter, searchQuery, tagFilter, todayFilter, timeTick])
 
   const sortedMemos = useMemo(() => {
     return sortMemos(filteredMemos, sortOrder)
@@ -141,7 +158,7 @@ function MemoList({ focusedMemoId, onFocusMemoChange }: MemoListProps) {
       if (listRef.current && !focusedMemoId) listRef.current.scrollTop = 0
     }
     setShowScrollTop(false)
-  }, [filter, priorityFilter, tagFilter, sortOrder, focusedMemoId])
+  }, [filter, priorityFilter, tagFilter, todayFilter, sortOrder, focusedMemoId])
 
   useEffect(() => {
     if (editingOutsideIndex >= 0) rowVirtualizer.scrollToIndex(editingOutsideIndex, { align: 'auto' })
@@ -317,7 +334,7 @@ function MemoList({ focusedMemoId, onFocusMemoChange }: MemoListProps) {
                 <path d="M14 12h12M14 18h12M14 24h8" />
               </svg>
               <p className="text-xs text-slate-400 tracking-wide">
-                {hasActiveSearch ? '未找到匹配的待办' : '暂无记录'}
+                {hasActiveSearch ? '未找到匹配的待办' : todayFilter ? '今日还没有待办，点卡片右侧的太阳加入' : '暂无记录'}
               </p>
             </div>
           ) : (

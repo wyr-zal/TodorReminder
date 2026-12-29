@@ -1,6 +1,6 @@
-import { app, BrowserWindow, screen, ipcMain, globalShortcut, Tray, Menu, nativeImage, clipboard, powerMonitor, dialog, protocol, net, shell } from 'electron'
+import { app, BrowserWindow, screen, ipcMain, globalShortcut, Tray, Menu, nativeImage, clipboard, powerMonitor, dialog, protocol, net, shell, Notification } from 'electron'
 import { execFileSync } from 'child_process'
-import { basename, dirname, join } from 'path'
+import { basename, dirname, extname, join } from 'path'
 import { pathToFileURL } from 'url'
 import * as fs from 'fs'
 import {
@@ -21,13 +21,16 @@ import {
   createMemoClipboardPayload,
   shouldIncludeNativeClipboardImage
 } from '../shared/memoClipboard'
-import { initDatabase, closeDatabase, getCloudDatabase, getAllMemos, createMemo, updateMemo, deleteMemo, getDeletedMemos, restoreMemo, hardDeleteMemo, exportToJSON, inspectDatabaseFile } from './database'
+import { initDatabase, closeDatabase, getCloudDatabase, getAllMemos, createMemo, updateMemo, deleteMemo, getDeletedMemos, restoreMemo, hardDeleteMemo, exportToJSON, inspectDatabaseFile, getDueReminders, markReminderFired } from './database'
 import { CloudController } from './cloudController'
 import { saveImage, getImageBase64, getImageBuffer, getExistingImagePath, deleteImage, exportImage, ensureThumbnail } from './image'
 import { constrainWindowBounds, getFixedPositionBounds, loadWindowState, saveWindowState } from './window-state'
 import { migrateStorageData, resolveStorageInfo } from './storage'
 import { createSnipastePreview, preserveSnipastePath } from './snipaste'
 import { getMissingPackagedRuntimeFiles } from './login-startup'
+
+// 与 electron-builder appId 保持一致，Windows 免安装包的 toast 通知需要显式 AUMID。
+if (process.platform === 'win32') app.setAppUserModelId('com.focusmemo.app')
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -602,6 +605,23 @@ function createWindow(options: { showOnCreate?: boolean } = {}) {
 
   syncAlwaysOnTop()
 
+  // 外链防护：正文链接只经 shell.openExternal 打开，禁止应用窗口新建子窗口或跳转到外部页面
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const current = mainWindow?.webContents.getURL() || ''
+    let allowed = false
+    try {
+      const target = new URL(url)
+      const base = new URL(current)
+      allowed = base.protocol === 'file:'
+        ? target.protocol === 'file:' && target.pathname === base.pathname
+        : target.origin === base.origin
+    } catch {
+      allowed = false
+    }
+    if (!allowed) event.preventDefault()
+  })
+
   // 开发环境加载本地服务器
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -825,7 +845,107 @@ function registerShortcuts() {
   })
 }
 
+let reminderTimer: NodeJS.Timeout | null = null
+// 系统通知不可用/失败时，窗口内提示每个 (待办, 提醒时间) 每次运行只发一次，避免每 30 秒重复弹出。
+const reminderFallbackSent = new Set<string>()
+
+function sendReminderFallback(row: { id: string; content: string; remindAt: string }): void {
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return
+  const key = `${row.id}|${row.remindAt}`
+  if (reminderFallbackSent.has(key)) return
+  reminderFallbackSent.add(key)
+  const body = row.content.replace(/\s+/g, ' ').trim().slice(0, 120) || '有一条待办到时间了'
+  mainWindow.webContents.send(IPC_CHANNELS.REMINDER_FALLBACK, { title: '专注备忘提醒', body })
+}
+
+async function checkDueReminders(): Promise<void> {
+  try {
+    const rows = await getDueReminders(Date.now())
+    if (!rows.length) return
+    if (!Notification.isSupported()) {
+      // 系统不支持通知时不标记已提醒，窗口可见时在窗口内提示一次
+      for (const row of rows) sendReminderFallback(row)
+      return
+    }
+    for (const row of rows) {
+      const body = row.content.replace(/\s+/g, ' ').trim().slice(0, 120) || '有一条待办到时间了'
+      const notification = new Notification({ title: '专注备忘提醒', body })
+      let settled = false
+      const markFired = () => {
+        if (settled) return
+        settled = true
+        void markReminderFired(row.id, row.remindAt, new Date().toISOString()).catch((error) => {
+          console.error('Mark reminder fired failed:', error)
+        })
+      }
+      notification.on('show', markFired)
+      notification.on('click', () => {
+        markFired()
+        showMainWindowFromUserAction()
+      })
+      notification.on('failed', (_event, error) => {
+        settled = true
+        console.error('Reminder notification failed:', row.id, error)
+        // 通知未展示时不记为已提醒，下次轮询会重试；窗口可见时就地提示一次
+        sendReminderFallback(row)
+      })
+      notification.show()
+    }
+  } catch (error) {
+    console.error('Reminder check failed:', error)
+  }
+}
+
+function startReminderScheduler(): void {
+  if (reminderTimer) return
+  reminderTimer = setInterval(() => { void checkDueReminders() }, 30_000)
+  setTimeout(() => { void checkDueReminders() }, 5_000)
+}
+
 function setupIPC() {
+  // 可执行文件/脚本/快捷方式不直接打开，避免正文里的路径被误点后执行程序
+  const BLOCKED_OPEN_EXTENSIONS = new Set([
+    '.exe', '.bat', '.cmd', '.com', '.ps1', '.psm1', '.psd1', '.ps1xml', '.lnk', '.msi', '.msp',
+    '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.scr', '.pif', '.url', '.hta', '.mshta', '.cpl',
+    '.reg', '.jar', '.msc', '.appref-ms', '.inf', '.scf', '.chm', '.py', '.pyw', '.pyc'
+  ])
+
+  ipcMain.handle(IPC_CHANNELS.LINK_OPEN_URL, async (_, raw: string) => {
+    try {
+      const url = new URL(raw)
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+      await shell.openExternal(url.href)
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.LINK_OPEN_PATH, async (_, raw: string) => {
+    if (typeof raw !== 'string' || raw.includes('\0')) return { ok: false, reason: 'invalid' }
+    const trimmed = raw.trim()
+    if (!/^[A-Za-z]:[\\/]/.test(trimmed) && !trimmed.startsWith('\\\\')) return { ok: false, reason: 'invalid' }
+    // Windows 会忽略路径末尾的点和空格，先规范化再判断扩展名，避免 a.exe. 之类绕过黑名单
+    const target = trimmed.replace(/[. ]+$/, '')
+    if (target.length < 3) return { ok: false, reason: 'invalid' }
+    if (BLOCKED_OPEN_EXTENSIONS.has(extname(target).toLowerCase())) {
+      clipboard.writeText(raw)
+      return { ok: false, reason: 'blocked' }
+    }
+    try {
+      await fs.promises.access(target)
+    } catch {
+      clipboard.writeText(raw)
+      return { ok: false, reason: 'missing' }
+    }
+    const error = await shell.openPath(target)
+    if (error) {
+      clipboard.writeText(raw)
+      return { ok: false, reason: 'failed' }
+    }
+    return { ok: true }
+  })
+
   // 窗口操作
   ipcMain.handle(IPC_CHANNELS.WINDOW_MINIMIZE, () => {
     mainWindow?.minimize()
@@ -1273,6 +1393,7 @@ function startApp(): Promise<void> {
     registerShortcuts()
     setupIPC()
     await initCloudController()
+    startReminderScheduler()
     powerMonitor.on('resume', () => nudgeCloudSync())
 
     app.on('activate', () => {

@@ -11,6 +11,9 @@ function makeMemo(overrides: Partial<Memo> & { id: string }): Memo {
     status: 'not_started',
     attachments: [],
     tags: ['TODO'],
+    pinned: false,
+    todayOn: null,
+    remindAt: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     completedAt: null,
@@ -111,6 +114,24 @@ test('sortMemos compares completedAt ties by createdAt in matching direction', (
   assert.deepEqual(
     sortMemos(memos, 'asc').map(m => m.id),
     ['done-fallback-updated', 'done-earlier-created', 'done-later-created']
+  )
+})
+
+test('sortMemos puts pinned memos before every group while keeping inner order', () => {
+  const memos: Memo[] = [
+    makeMemo({ id: 'prog-imp', status: 'in_progress', priority: 'important', createdAt: '2026-01-03T00:00:00.000Z' }),
+    makeMemo({ id: 'done-pinned', status: 'completed', priority: 'unimportant', pinned: true, createdAt: '2026-01-01T00:00:00.000Z', completedAt: '2026-01-02T00:00:00.000Z' }),
+    makeMemo({ id: 'todo-pinned', status: 'not_started', priority: 'unimportant', pinned: true, createdAt: '2026-01-02T00:00:00.000Z' }),
+    makeMemo({ id: 'todo-plain', status: 'not_started', priority: 'important', createdAt: '2026-01-04T00:00:00.000Z' })
+  ]
+
+  assert.deepEqual(
+    sortMemos(memos, 'desc').map(m => m.id),
+    ['todo-pinned', 'done-pinned', 'prog-imp', 'todo-plain']
+  )
+  assert.deepEqual(
+    sortMemos(memos, 'asc').map(m => m.id),
+    ['todo-pinned', 'done-pinned', 'prog-imp', 'todo-plain']
   )
 })
 

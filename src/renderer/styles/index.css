@@ -238,6 +238,44 @@ html.dark .focus\:bg-white:focus { background-color: #1e293b; }
   display: none;
 }
 
+/* 正文内联链接与本地路径 */
+.memo-inline-link {
+  color: #4f46e5;
+  text-decoration: underline;
+  text-decoration-color: rgba(99, 102, 241, 0.45);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.memo-inline-link:hover {
+  color: #4338ca;
+}
+
+html.dark .memo-inline-link {
+  color: #a5b4fc;
+  text-decoration-color: rgba(165, 180, 252, 0.45);
+}
+
+html.dark .memo-inline-link:hover {
+  color: #c7d2fe;
+}
+
+html.dark .bg-amber-50\/60 { background-color: rgba(245, 158, 11, 0.1); }
+html.dark .hover\:bg-amber-50:hover { background-color: rgba(245, 158, 11, 0.18); }
+html.dark .hover\:bg-amber-100:hover { background-color: rgba(245, 158, 11, 0.26); }
+html.dark .hover\:bg-rose-50:hover { background-color: rgba(244, 63, 94, 0.18); }
+html.dark .hover\:bg-rose-100:hover { background-color: rgba(244, 63, 94, 0.26); }
+html.dark .text-amber-500 { color: #fbbf24; }
+html.dark .text-amber-600 { color: #fcd34d; }
+html.dark .text-rose-500 { color: #fb7185; }
+
 html.dark .memo-search-highlight {
   background-color: rgba(250, 204, 21, 0.28);
   color: #fef08a;

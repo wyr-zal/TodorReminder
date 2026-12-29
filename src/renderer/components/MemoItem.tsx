@@ -12,6 +12,15 @@ import {
 import { thumbImageUrl } from '../utils/imageUrl'
 import { extractTrailingTags } from '../utils/memoTags'
 import { removeBlankLines } from '../utils/memoContent'
+import MemoRichText from './MemoRichText'
+import {
+  formatReminderTime,
+  fromDatetimeLocalValue,
+  isMarkedToday,
+  localDateString,
+  reminderPresets,
+  toDatetimeLocalValue
+} from '../utils/today'
 import {
   HighlightSegment,
   splitHighlightSegments,
@@ -132,6 +141,24 @@ function StatusIcon({ status }: { status: MemoStatus }) {
   )
 }
 
+function PinIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+    </svg>
+  )
+}
+
+function SunIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  )
+}
+
 function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange }: MemoItemProps) {
   const memoContent = memo.type === 'image' && memo.content === '图片备忘' ? '' : memo.content
   const [isEditing, setIsEditing] = useState(false)
@@ -172,6 +199,8 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
   const contentRef = useRef<HTMLParagraphElement>(null)
   const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [linkNotice, setLinkNotice] = useState('')
+  const linkNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const priorityMenuRef = useRef<HTMLDivElement>(null)
   const priorityPopRef = useRef<HTMLDivElement>(null)
   const priorityBtnRef = useRef<HTMLButtonElement>(null)
@@ -193,6 +222,7 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      if (linkNoticeTimerRef.current) clearTimeout(linkNoticeTimerRef.current)
     }
   }, [])
 
@@ -428,7 +458,10 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
       if (!insideBtn && !insidePop) setShowPriorityMenu(false)
     }
     // fixed 菜单不随列表滚动，滚动/缩放时直接关闭避免错位（capture 捕获内层滚动容器）
-    const close = () => setShowPriorityMenu(false)
+    const close = (event?: Event) => {
+      if (event?.target instanceof Node && priorityPopRef.current?.contains(event.target)) return
+      setShowPriorityMenu(false)
+    }
     document.addEventListener('mousedown', handleClickOutside)
     window.addEventListener('scroll', close, true)
     window.addEventListener('resize', close)
@@ -451,11 +484,40 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
     setShowPriorityMenu(false)
   }
 
-  const handlePriorityClick = () => {
+  const markedToday = isMarkedToday(memo.todayOn)
+  const reminderOverdue = Boolean(memo.remindAt) && memo.status !== 'completed' && Date.parse(memo.remindAt as string) <= Date.now()
+  const canEditMarkers = !isEditing && !editSavingRef.current && pendingAttachmentOpsRef.current === 0
+
+  const toggleToday = () => {
+    if (!canEditMarkers) return
+    updateMemo(memo.id, { todayOn: markedToday ? null : localDateString() })
+  }
+
+  const togglePinned = () => {
+    if (!canEditMarkers) return
+    updateMemo(memo.id, { pinned: !memo.pinned })
+  }
+
+  const setReminder = (iso: string | null) => {
+    if (!canEditMarkers) return
+    updateMemo(memo.id, { remindAt: iso })
+  }
+
+  const showLinkNotice = (message: string) => {
+    setLinkNotice(message)
+    if (linkNoticeTimerRef.current) clearTimeout(linkNoticeTimerRef.current)
+    linkNoticeTimerRef.current = setTimeout(() => {
+      setLinkNotice('')
+      linkNoticeTimerRef.current = null
+    }, 2600)
+  }
+
+  const handlePriorityClick = (anchor?: HTMLElement) => {
     if (isEditing || editSavingRef.current || pendingAttachmentOpsRef.current > 0) return
-    if (!showPriorityMenu && priorityBtnRef.current) {
-      const rect = priorityBtnRef.current.getBoundingClientRect()
-      const MENU_HEIGHT = 150
+    const target = anchor ?? priorityBtnRef.current
+    if (!showPriorityMenu && target) {
+      const rect = target.getBoundingClientRect()
+      const MENU_HEIGHT = 380
       const right = window.innerWidth - rect.right
       // 下方空间不足则向上弹出，菜单右缘对齐按钮右缘
       setMenuStyle(
@@ -1034,9 +1096,7 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
                 } ${needsClamp && !isExpanded && !isFocused ? 'line-clamp-3' : ''}`}
                 onDoubleClick={startEditing}
               >
-                {searchQuery
-                  ? <HighlightedSegments segments={splitHighlightSegments(memoContent, searchQuery)} />
-                  : memoContent}
+                <MemoRichText text={memoContent} searchQuery={searchQuery} onNotice={showLinkNotice} />
               </p>
               {needsClamp && !isExpanded && !isFocused && (
                 <div
@@ -1184,10 +1244,37 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
             </div>
           )}
 
-          {/* 时间 */}
-          <p className="text-[11px] text-slate-400 mt-1 tracking-wide">
-            {formatTime(memo.updatedAt)}
-          </p>
+          {/* 时间与提醒 */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
+            <p className="text-[11px] text-slate-400 tracking-wide inline-flex items-center gap-1">
+              {memo.pinned && <PinIcon className="w-3 h-3 text-amber-500" />}
+              {markedToday && !isEditing && <span className="text-amber-600 font-medium">今日</span>}
+              {formatTime(memo.updatedAt)}
+            </p>
+            {memo.remindAt && !isEditing && memo.status !== 'completed' && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  handlePriorityClick(event.currentTarget)
+                }}
+                disabled={editSaving || pendingAttachmentOps > 0}
+                title={reminderOverdue ? '提醒时间已到，点击修改或清除' : '点击修改或清除提醒'}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                  reminderOverdue
+                    ? 'bg-rose-50 text-rose-500 hover:bg-rose-100'
+                    : 'bg-amber-50 text-amber-600 hover:bg-amber-100'
+                }`}
+              >
+                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="13" r="8" />
+                  <path d="M12 9v4l2.5 1.5M5 3L2 6M22 6l-3-3" />
+                </svg>
+                {reminderOverdue ? '已到提醒' : `提醒 ${formatReminderTime(memo.remindAt)}`}
+              </button>
+            )}
+            {linkNotice && <span role="status" className="text-[11px] text-slate-400">{linkNotice}</span>}
+          </div>
         </div>
 
         {/* 右侧操作区（常驻显示） */}
@@ -1210,6 +1297,21 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
             </div>
           ) : (
             <>
+              {/* 今日待办 */}
+              <button
+                type="button"
+                onClick={toggleToday}
+                disabled={!canEditMarkers}
+                aria-label={markedToday ? '取消今日待办' : '加入今日待办'}
+                aria-pressed={markedToday}
+                title={markedToday ? '取消今日标记' : '加入今日待办'}
+                className={`p-1.5 rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
+                  markedToday ? 'text-amber-500 bg-amber-50 hover:bg-amber-100' : 'text-slate-400 hover:text-amber-500 hover:bg-amber-50'
+                }`}
+              >
+                <SunIcon className="w-3.5 h-3.5" />
+              </button>
+
               {/* 复制整条待办 */}
               <button
                 type="button"
@@ -1244,11 +1346,11 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
               <div className="relative" ref={priorityMenuRef}>
                 <button
                   ref={priorityBtnRef}
-                  onClick={handlePriorityClick}
+                  onClick={() => handlePriorityClick()}
                   disabled={isEditing || editSaving || pendingAttachmentOps > 0}
                   className={`p-1.5 rounded-md hover:bg-slate-100 transition-colors cursor-pointer disabled:cursor-not-allowed ${priorityText[memo.priority]}`}
-                  aria-label="进度与重要等级"
-                  title="进度与重要等级"
+                  aria-label="待办设置：进度、重要等级、置顶与提醒"
+                  title="进度、重要等级、置顶与提醒"
                 >
                   <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16">
                     <rect x="2" y="2" width="3" height="12" rx="1" />
@@ -1260,8 +1362,8 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
                 {showPriorityMenu && menuStyle && createPortal(
                   <div
                     ref={priorityPopRef}
-                    style={{ position: 'fixed', ...menuStyle }}
-                    className="bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-50 min-w-[104px]"
+                    style={{ position: 'fixed', ...menuStyle, maxHeight: 'min(72vh, 420px)', overflowY: 'auto' }}
+                    className="bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-50 min-w-[168px]"
                   >
                     <button
                       onClick={handleSetNotStarted}
@@ -1295,6 +1397,63 @@ function MemoItem({ memo, isFocused, searchQuery, onToggleFocus, onEditingChange
                         )}
                       </button>
                     ))}
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      onClick={togglePinned}
+                      className={`w-full px-3 py-1.5 text-left text-[12px] hover:bg-slate-50 flex items-center gap-2 cursor-pointer ${
+                        memo.pinned ? 'bg-amber-50/60' : ''
+                      }`}
+                    >
+                      <PinIcon className="w-3.5 h-3.5 text-amber-500" />
+                      <span className="text-slate-600">{memo.pinned ? '取消置顶' : '置顶到最前'}</span>
+                      {memo.pinned && (
+                        <svg className="w-3 h-3 text-indigo-400 ml-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M5 13l4 4L19 7" />
+                        </svg>
+                      )}
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <div className="px-3 py-1">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                        <span>稍后提醒</span>
+                        {memo.remindAt && (
+                          <button
+                            type="button"
+                            onClick={() => setReminder(null)}
+                            className="text-[11px] text-slate-400 hover:text-rose-500 cursor-pointer"
+                          >
+                            清除
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1 mb-1.5">
+                        {reminderPresets().map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => setReminder(preset.iso)}
+                            className="px-1.5 py-0.5 text-[11px] text-slate-600 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 rounded cursor-pointer whitespace-nowrap"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="datetime-local"
+                        aria-label="自定义提醒时间"
+                        value={toDatetimeLocalValue(memo.remindAt)}
+                        onChange={(event) => {
+                          // 分段编辑过程中会出现空值，忽略它，清空只走「清除」按钮
+                          const value = fromDatetimeLocalValue(event.target.value)
+                          if (value) setReminder(value)
+                        }}
+                        className="w-full text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-1.5 py-1 focus:outline-none focus:border-indigo-400"
+                      />
+                      {memo.remindAt && (
+                        <p className="mt-1 text-[11px] text-amber-600">已设：{formatReminderTime(memo.remindAt)}</p>
+                      )}
+                    </div>
                   </div>,
                   document.body
                 )}

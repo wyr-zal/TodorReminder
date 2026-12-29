@@ -79,6 +79,22 @@ const electronAPI = {
     getPath: (name: string) => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_PATH, name) as Promise<string>
   },
 
+  // 正文链接与本地路径
+  link: {
+    openUrl: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.LINK_OPEN_URL, url) as Promise<boolean>,
+    openPath: (path: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.LINK_OPEN_PATH, path) as Promise<{ ok: boolean; reason?: string }>
+  },
+
+  // 系统通知不可用时的窗口内提醒回退
+  reminder: {
+    onFallback: (callback: (payload: { title: string; body: string }) => void) => {
+      const handler = (_event: unknown, payload: { title: string; body: string }) => callback(payload)
+      ipcRenderer.on(IPC_CHANNELS.REMINDER_FALLBACK, handler)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.REMINDER_FALLBACK, handler)
+    }
+  },
+
   storage: {
     getInfo: () =>
       ipcRenderer.invoke(IPC_CHANNELS.STORAGE_GET_INFO) as Promise<StorageInfo>,

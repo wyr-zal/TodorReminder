@@ -62,6 +62,8 @@ function FilterBar() {
     setPriorityFilter,
     tagFilter,
     setTagFilter,
+    todayFilter,
+    setTodayFilter,
     sortOrder,
     setSortOrder,
     getAllTags
@@ -177,6 +179,23 @@ function FilterBar() {
               : 'flex shrink-0 items-center gap-1'
           }
         >
+        {/* 今日待办筛选（会话态，不持久化） */}
+        <button
+          type="button"
+          onClick={() => setTodayFilter(!todayFilter)}
+          title={todayFilter ? '显示全部待办' : '只看今日待办'}
+          aria-label={todayFilter ? '显示全部待办' : '只看今日待办'}
+          aria-pressed={todayFilter}
+          className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded transition-colors cursor-pointer hover:bg-slate-100 ${
+            todayFilter ? 'text-amber-500' : 'text-slate-400'
+          }`}
+        >
+          <svg className="h-4 w-4" viewBox="0 0 24 24" fill={todayFilter ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M6 18l-1.4 1.4M19.4 4.6L18 6" />
+          </svg>
+        </button>
+
         {/* 重要等级循环切换 */}
         <button
           type="button"

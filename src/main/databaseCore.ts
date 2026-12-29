@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import { existsSync } from 'node:fs'
 import { Memo } from '../shared/types'
 import { CloudDatabaseCore } from './cloudDatabaseCore'
+import { selectDueReminders } from './reminders'
 
 let db: Database.Database | null = null
 let cloudDb: CloudDatabaseCore | null = null
@@ -28,7 +29,10 @@ export function initDatabase(dbPath: string): void {
       updatedAt TEXT NOT NULL,
       completedAt TEXT,
       deviceId TEXT,
-      deleted INTEGER DEFAULT 0
+      deleted INTEGER DEFAULT 0,
+      pinned INTEGER DEFAULT 0,
+      todayOn TEXT,
+      remindAt TEXT
     )
   `)
 
@@ -44,6 +48,18 @@ export function initDatabase(dbPath: string): void {
     db.exec(`ALTER TABLE memos ADD COLUMN completedAt TEXT`)
   } catch (e) {
     // 列已存在，忽略错误
+  }
+  // 迁移：置顶、今日待办标记与稍后提醒
+  for (const statement of [
+    `ALTER TABLE memos ADD COLUMN pinned INTEGER DEFAULT 0`,
+    `ALTER TABLE memos ADD COLUMN todayOn TEXT`,
+    `ALTER TABLE memos ADD COLUMN remindAt TEXT`
+  ]) {
+    try {
+      db.exec(statement)
+    } catch (e) {
+      // 列已存在，忽略错误
+    }
   }
   db.exec(`
     UPDATE memos
@@ -74,8 +90,52 @@ export function initDatabase(dbPath: string): void {
     CREATE INDEX IF NOT EXISTS idx_memos_status ON memos(status);
     CREATE INDEX IF NOT EXISTS idx_memos_priority ON memos(priority);
     CREATE INDEX IF NOT EXISTS idx_memos_deleted ON memos(deleted);
+    CREATE TABLE IF NOT EXISTS reminder_fired (
+      memoId TEXT NOT NULL,
+      remindAt TEXT NOT NULL,
+      firedAt TEXT NOT NULL,
+      PRIMARY KEY (memoId, remindAt)
+    );
   `)
   cloudDb = new CloudDatabaseCore(db)
+}
+
+function rowToMemo(row: any): Memo {
+  return {
+    ...row,
+    attachments: JSON.parse(row.attachments),
+    tags: JSON.parse(row.tags || '[]'),
+    pinned: Boolean(row.pinned),
+    todayOn: row.todayOn ?? null,
+    remindAt: row.remindAt ?? null,
+    deleted: Boolean(row.deleted)
+  }
+}
+
+export interface ReminderDue {
+  id: string
+  content: string
+  remindAt: string
+}
+
+export function getDueReminders(nowMs: number): ReminderDue[] {
+  if (!db) return []
+  const rows = db.prepare(`
+    SELECT m.id, m.content, m.remindAt FROM memos m
+    WHERE m.deleted = 0 AND m.status != 'completed'
+      AND m.remindAt IS NOT NULL AND m.remindAt != ''
+      AND NOT EXISTS (
+        SELECT 1 FROM reminder_fired f WHERE f.memoId = m.id AND f.remindAt = m.remindAt
+      )
+    ORDER BY m.remindAt ASC
+    LIMIT 50
+  `).all() as ReminderDue[]
+  return selectDueReminders(rows, nowMs)
+}
+
+export function markReminderFired(memoId: string, remindAt: string, firedAt: string): void {
+  if (!db) return
+  db.prepare(`INSERT OR REPLACE INTO reminder_fired (memoId, remindAt, firedAt) VALUES (?, ?, ?)`).run(memoId, remindAt, firedAt)
 }
 
 export function getAllMemos(): Memo[] {
@@ -93,11 +153,8 @@ export function getAllMemos(): Memo[] {
   `).all() as any[]
 
   return rows.map(row => ({
-    ...row,
-    syncVersion: cloudDb?.meta(row.id)?.version,
-    attachments: JSON.parse(row.attachments),
-    tags: JSON.parse(row.tags || '[]'),
-    deleted: Boolean(row.deleted)
+    ...rowToMemo(row),
+    syncVersion: cloudDb?.meta(row.id)?.version
   }))
 }
 
@@ -108,11 +165,8 @@ export function getMemoById(id: string): Memo | null {
   if (!row) return null
 
   return {
-    ...row,
-    syncVersion: cloudDb?.meta(row.id)?.version,
-    attachments: JSON.parse(row.attachments),
-    tags: JSON.parse(row.tags || '[]'),
-    deleted: Boolean(row.deleted)
+    ...rowToMemo(row),
+    syncVersion: cloudDb?.meta(row.id)?.version
   }
 }
 
@@ -120,8 +174,8 @@ export function createMemo(memo: Memo): Memo {
   if (!db) throw new Error('Database not initialized')
 
   const stmt = db.prepare(`
-    INSERT INTO memos (id, content, type, priority, status, attachments, tags, createdAt, updatedAt, completedAt, deviceId, deleted)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO memos (id, content, type, priority, status, attachments, tags, createdAt, updatedAt, completedAt, deviceId, deleted, pinned, todayOn, remindAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   db.transaction(() => {
@@ -137,7 +191,10 @@ export function createMemo(memo: Memo): Memo {
     memo.updatedAt,
     memo.completedAt,
     memo.deviceId,
-    memo.deleted ? 1 : 0
+    memo.deleted ? 1 : 0,
+    memo.pinned ? 1 : 0,
+    memo.todayOn ?? null,
+    memo.remindAt ?? null
   )
 
   cloudDb!.enqueue(memo, 'create')
@@ -164,7 +221,7 @@ export function updateMemo(id: string, updates: Partial<Memo>, expected?: Memo):
 
   const stmt = db.prepare(`
     UPDATE memos
-    SET content = ?, type = ?, priority = ?, status = ?, attachments = ?, tags = ?, updatedAt = ?, completedAt = ?, deleted = ?
+    SET content = ?, type = ?, priority = ?, status = ?, attachments = ?, tags = ?, updatedAt = ?, completedAt = ?, deleted = ?, pinned = ?, todayOn = ?, remindAt = ?
     WHERE id = ?
   `)
 
@@ -179,6 +236,9 @@ export function updateMemo(id: string, updates: Partial<Memo>, expected?: Memo):
     updated.updatedAt,
     updated.completedAt,
     updated.deleted ? 1 : 0,
+    updated.pinned ? 1 : 0,
+    updated.todayOn ?? null,
+    updated.remindAt ?? null,
     id
   )
 
@@ -214,12 +274,7 @@ export function getDeletedMemos(): Memo[] {
     ORDER BY updatedAt DESC
   `).all() as any[]
 
-  return rows.map(row => ({
-    ...row,
-    attachments: JSON.parse(row.attachments),
-    tags: JSON.parse(row.tags || '[]'),
-    deleted: Boolean(row.deleted)
-  }))
+  return rows.map(row => rowToMemo(row))
 }
 
 export function restoreMemo(id: string): boolean {
@@ -246,7 +301,10 @@ export function hardDeleteMemo(id: string): boolean {
   const existing = getMemoById(id)
   if (!existing) return false
   const result = stmt.run(id)
-  if (result.changes > 0) cloudDb!.enqueue(existing, 'purge')
+  if (result.changes > 0) {
+    db!.prepare('DELETE FROM reminder_fired WHERE memoId = ?').run(id)
+    cloudDb!.enqueue(existing, 'purge')
+  }
   return result.changes > 0
   })()
 }
@@ -266,8 +324,8 @@ export function importFromJSON(data: { memos: Memo[] }): void {
   if (!db) return
 
   const insertOrUpdate = db.prepare(`
-    INSERT OR REPLACE INTO memos (id, content, type, priority, status, attachments, tags, createdAt, updatedAt, completedAt, deviceId, deleted)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO memos (id, content, type, priority, status, attachments, tags, createdAt, updatedAt, completedAt, deviceId, deleted, pinned, todayOn, remindAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   const transaction = db.transaction((memos: Memo[]) => {
@@ -300,7 +358,10 @@ export function importFromJSON(data: { memos: Memo[] }): void {
         memo.updatedAt,
         completedAt,
         memo.deviceId,
-        memo.deleted ? 1 : 0
+        memo.deleted ? 1 : 0,
+        memo.pinned ? 1 : 0,
+        memo.todayOn ?? null,
+        memo.remindAt ?? null
       )
     }
   })

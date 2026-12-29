@@ -13,6 +13,9 @@ export interface Memo {
   status: MemoStatus
   attachments: string[]
   tags: string[]
+  pinned: boolean
+  todayOn: string | null
+  remindAt: string | null
   createdAt: string
   updatedAt: string
   completedAt: string | null
@@ -126,6 +129,9 @@ export const IPC_CHANNELS = {
 
   // 系统
   APP_GET_PATH: 'app:get-path',
+  LINK_OPEN_URL: 'link:open-url',
+  LINK_OPEN_PATH: 'link:open-path',
+  REMINDER_FALLBACK: 'reminder:fallback',
 
   // 数据位置
   STORAGE_GET_INFO: 'storage:get-info',

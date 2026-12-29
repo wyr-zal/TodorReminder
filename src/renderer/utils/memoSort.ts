@@ -15,6 +15,8 @@ function compareTime(a: string, b: string, sortOrder: MemoSortOrder): number {
 /** 按状态与重要度分组，组内根据 sortOrder 按时间顺序或倒序排列 */
 export function sortMemos(memos: Memo[], sortOrder: MemoSortOrder = 'desc'): Memo[] {
   return [...memos].sort((a, b) => {
+    // 置顶条目整体排在最前，组内沿用原有规则
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1
     const rankDiff = STATUS_RANK[a.status] - STATUS_RANK[b.status]
     if (rankDiff !== 0) return rankDiff
     // 已完成记录按点击完成时间排序，不再受优先级影响

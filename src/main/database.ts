@@ -144,5 +144,7 @@ export const deleteMemo = (id: string): Promise<boolean> => request('memo.delete
 export const getDeletedMemos = (): Promise<Memo[]> => request('memo.getDeleted')
 export const restoreMemo = (id: string): Promise<boolean> => request('memo.restore', [id])
 export const hardDeleteMemo = (id: string): Promise<boolean> => request('memo.hardDelete', [id])
+export const getDueReminders = (nowMs: number): Promise<{ id: string; content: string; remindAt: string }[]> => request('reminder.due', [nowMs])
+export const markReminderFired = (memoId: string, remindAt: string, firedAt: string): Promise<void> => request('reminder.markFired', [memoId, remindAt, firedAt])
 export const exportToJSON = (): Promise<{ version: string; lastSync: string; memos: Memo[] }> => request('memo.export')
 export const importFromJSON = (data: { memos: Memo[] }): Promise<void> => request('memo.import', [data])

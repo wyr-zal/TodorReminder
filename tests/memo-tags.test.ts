@@ -14,10 +14,13 @@ test('末尾多行标签按原顺序合并去重，支持中文和连字符', ()
   })
 })
 
-test('非末尾标签行、混合正文和无效标签行原样保留', () => {
+test('非末尾标签行、正文中间标签、双井号与无效后缀原样保留', () => {
   for (const text of [
     '正文\n#BUG\n这是后续正文',
-    '正文 #01 #TODO',
+    '正文 #BUG 中间',
+    '正文##yon',
+    '正文 ##yon',
+    '##yon',
     '正文\n# 标题',
     '正文\n#tag 有待处理',
     '正文\n#tag.name',
@@ -26,6 +29,36 @@ test('非末尾标签行、混合正文和无效标签行原样保留', () => {
   ]) {
     assert.deepEqual(extractTrailingTags(text), { content: text, tags: [] })
   }
+})
+
+test('最后一行正文末尾紧跟或空格分隔的标签提取为标签', () => {
+  assert.deepEqual(extractTrailingTags('这个注解是什么意思#yon'), {
+    content: '这个注解是什么意思', tags: ['yon']
+  })
+  assert.deepEqual(extractTrailingTags('这个注解是什么意思 #yon'), {
+    content: '这个注解是什么意思', tags: ['yon']
+  })
+  assert.deepEqual(extractTrailingTags('正文 #01 #TODO'), {
+    content: '正文', tags: ['01', 'TODO']
+  })
+  assert.deepEqual(extractTrailingTags('正文#a#b'), {
+    content: '正文', tags: ['a', 'b']
+  })
+  assert.deepEqual(extractTrailingTags('  任务  #工作-01 #tag_name  '), {
+    content: '  任务', tags: ['工作-01', 'tag_name']
+  })
+})
+
+test('最后一行正文后缀标签可与末尾独立标签行合并去重', () => {
+  assert.deepEqual(extractTrailingTags('正文 #BUG\n继续处理 #yon\n#yon #TODO\n'), {
+    content: '正文 #BUG\n继续处理', tags: ['yon', 'TODO']
+  })
+  assert.deepEqual(extractTrailingTags('第一行\r\n这个注解是什么意思#yon\r\n\r\n'), {
+    content: '第一行\r\n这个注解是什么意思', tags: ['yon']
+  })
+  assert.deepEqual(extractTrailingTags('第一行\r\n第二行#yon\r\n#TODO\r\n'), {
+    content: '第一行\r\n第二行', tags: ['yon', 'TODO']
+  })
 })
 
 test('只提取末尾标签块，保留正文空行和原有空格', () => {

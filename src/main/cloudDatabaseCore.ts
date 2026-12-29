@@ -116,9 +116,16 @@ export class CloudDatabaseCore {
       if (meta && BigInt(remote.version) < BigInt(meta.version)) throw new Error('服务器版本倒退，已停止同步')
       if (conflictOperation) this.db.prepare('DELETE FROM sync_outbox WHERE memoId=?').run(remote.id)
       this.db.prepare('INSERT OR REPLACE INTO memo_sync_meta(memoId,version,purged) VALUES(?,?,?)').run(remote.id, remote.version, Number(remote.purged))
-      if (remote.purged) this.db.prepare('DELETE FROM memos WHERE id=?').run(remote.id)
-      else this.db.prepare(`INSERT OR REPLACE INTO memos(id,content,type,priority,status,attachments,tags,createdAt,updatedAt,completedAt,deviceId,deleted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(remote.id, remote.content, remote.type, remote.priority, remote.status, JSON.stringify(filenames), JSON.stringify(remote.tags), remote.createdAt, remote.updatedAt, remote.completedAt, remote.deviceId, Number(remote.deleted))
+      if (remote.purged) {
+        this.db.prepare('DELETE FROM memos WHERE id=?').run(remote.id)
+        try {
+          this.db.prepare('DELETE FROM reminder_fired WHERE memoId=?').run(remote.id)
+        } catch {
+          /* 独立测试库可能未建 reminder_fired 表 */
+        }
+      }
+      else this.db.prepare(`INSERT OR REPLACE INTO memos(id,content,type,priority,status,attachments,tags,createdAt,updatedAt,completedAt,deviceId,deleted,pinned,todayOn,remindAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(remote.id, remote.content, remote.type, remote.priority, remote.status, JSON.stringify(filenames), JSON.stringify(remote.tags), remote.createdAt, remote.updatedAt, remote.completedAt, remote.deviceId, Number(remote.deleted), remote.pinned ? 1 : 0, remote.todayOn ?? null, remote.remindAt ?? null)
       return true
     })()
   }

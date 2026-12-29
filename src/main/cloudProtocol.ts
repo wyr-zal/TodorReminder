@@ -21,12 +21,30 @@ export function validateServerURL(value: string): string {
   return url.href.replace(/\/+$/, '')
 }
 
+const dayPattern = /^\d{4}-\d{2}-\d{2}$/
+function validTodayOn(v: unknown): boolean {
+  if (v === undefined || v === null) return true
+  if (typeof v !== 'string' || !dayPattern.test(v)) return false
+  const parsed = new Date(`${v}T00:00:00.000Z`)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === v
+}
+function validRemindAt(v: unknown): boolean {
+  return v === undefined || v === null || (timestamp(v) && !Number.isNaN(Date.parse(v as string)))
+}
+
 export function validateMemo(v: unknown): RemoteMemo {
   if (!record(v) || !uuidPattern.test(v.id) || !validVersion(v.version) || typeof v.content !== 'string' || !['text', 'image'].includes(v.type) || !['important', 'unimportant'].includes(v.priority) || !['not_started', 'in_progress', 'completed'].includes(v.status) || !strings(v.tags) || !strings(v.attachmentIds) || !v.attachmentIds.every(x => uuidPattern.test(x)) || !timestamp(v.createdAt) || !timestamp(v.updatedAt) || !(v.completedAt === null || timestamp(v.completedAt)) || typeof v.deviceId !== 'string' || typeof v.deleted !== 'boolean' || typeof v.purged !== 'boolean') throw new Error('服务器待办格式不完整，已停止同步')
+  if (v.pinned !== undefined && typeof v.pinned !== 'boolean') throw new Error('服务器待办置顶字段无效')
+  if (!validTodayOn(v.todayOn)) throw new Error('服务器待办今日标记无效')
+  if (!validRemindAt(v.remindAt)) throw new Error('服务器待办提醒时间无效')
   if (v.purged && (!v.deleted || v.content !== '' || v.tags.length || v.attachmentIds.length)) throw new Error('服务器永久删除墓碑无效')
   if (!v.purged && !v.content.trim() && v.attachmentIds.length === 0) throw new Error('服务器返回了空待办')
   if ((v.status === 'completed') !== (v.completedAt !== null)) throw new Error('服务器完成时间与状态不一致')
-  return v as RemoteMemo
+  const memo = v as RemoteMemo
+  memo.pinned = v.pinned === true
+  memo.todayOn = typeof v.todayOn === 'string' ? v.todayOn : null
+  memo.remindAt = typeof v.remindAt === 'string' ? v.remindAt : null
+  return memo
 }
 
 function validateAttachments(raw: unknown): RemoteAttachment[] {
@@ -102,7 +120,17 @@ export function validateReceipt(raw: unknown, id: string): MutationReceipt {
 
 export function makeRequest(op: CloudOperation, attachmentIds: string[]): CloudRequest {
   const memo = op.payload
-  const fields = { content: memo.content, type: memo.type, priority: memo.priority, status: memo.status, tags: memo.tags, attachmentIds }
+  const fields = {
+    content: memo.content,
+    type: memo.type,
+    priority: memo.priority,
+    status: memo.status,
+    tags: memo.tags,
+    attachmentIds,
+    pinned: memo.pinned === true,
+    todayOn: memo.todayOn ?? '',
+    remindAt: memo.remindAt ?? ''
+  }
   if (op.kind === 'create') return { method: 'POST', path: '/api/v1/memos', body: { id: op.memoId, ...fields, createdAt: memo.createdAt, updatedAt: memo.updatedAt, completedAt: memo.completedAt, deviceId: memo.deviceId } }
   if (!validVersion(op.baseVersion)) throw new Error('待同步操作缺少已确认的服务器版本')
   const path = '/api/v1/memos/' + op.memoId

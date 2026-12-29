@@ -29,6 +29,8 @@ function App() {
   const [focusedMemoId, setFocusedMemoId] = useState<string | null>(null)
   const [inputPanelHeight, setInputPanelHeight] = useState(getSavedInputPanelHeight)
   const [hasPendingImages, setHasPendingImages] = useState(false)
+  const [reminderNotice, setReminderNotice] = useState('')
+  const reminderNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     loadMemos()
@@ -41,6 +43,14 @@ function App() {
     const unsubscribeSync = window.electronAPI.sync.onComplete((result) => {
       if (result.pulled) loadMemos()
     })
+    const unsubscribeReminder = window.electronAPI.reminder.onFallback((payload) => {
+      setReminderNotice(payload.body || payload.title)
+      if (reminderNoticeTimerRef.current) clearTimeout(reminderNoticeTimerRef.current)
+      reminderNoticeTimerRef.current = setTimeout(() => {
+        setReminderNotice('')
+        reminderNoticeTimerRef.current = null
+      }, 8000)
+    })
     const handleOnline = () => window.electronAPI.sync.online()
     window.addEventListener('online', handleOnline)
 
@@ -48,6 +58,8 @@ function App() {
       unsubscribeTheme()
       unsubscribeFocus()
       unsubscribeSync()
+      unsubscribeReminder()
+      if (reminderNoticeTimerRef.current) clearTimeout(reminderNoticeTimerRef.current)
       window.removeEventListener('online', handleOnline)
     }
   }, [loadMemos])
@@ -169,6 +181,18 @@ function App() {
       </div>
 
       <MemoList focusedMemoId={focusedMemoId} onFocusMemoChange={setFocusedMemoId} />
+
+      {reminderNotice && (
+        <button
+          type="button"
+          onClick={() => setReminderNotice('')}
+          role="status"
+          title="点击关闭"
+          className="fixed bottom-10 left-1/2 z-50 max-w-[80%] -translate-x-1/2 truncate rounded-xl bg-amber-600 px-3 py-1.5 text-xs text-white shadow-lg cursor-pointer"
+        >
+          ⏰ 提醒：{reminderNotice}
+        </button>
+      )}
 
       {/* 吸附按钮 */}
       <button

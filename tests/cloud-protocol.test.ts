@@ -48,3 +48,25 @@ test('empty live memo and inconsistent purge receipts are rejected', async () =>
  const { validateReceipt } = await import('../src/main/cloudProtocol.ts')
  assert.throws(() => validateReceipt({ id, appliedVersion: '1', createdAt: memo.createdAt, updatedAt: memo.updatedAt, completedAt: null, deleted: false, purged: true }, id))
 })
+test('optional marker fields default for old servers and are validated when present', () => {
+ const legacy = validateSnapshot(snapshot()).memos[0]
+ assert.equal(legacy.pinned, false)
+ assert.equal(legacy.todayOn, null)
+ assert.equal(legacy.remindAt, null)
+
+ const marked = validateSnapshot({ ...snapshot(), memos: [{ ...memo, pinned: true, todayOn: '2026-12-29', remindAt: '2026-12-29T10:30:00Z' }] }).memos[0]
+ assert.equal(marked.pinned, true)
+ assert.equal(marked.todayOn, '2026-12-29')
+ assert.equal(marked.remindAt, '2026-12-29T10:30:00Z')
+
+ for (const patch of [{ pinned: 'yes' }, { todayOn: '2026-13-01' }, { todayOn: '2026-02-30' }, { todayOn: '20261229' }, { remindAt: 'tomorrow' }]) {
+  assert.throws(() => validateSnapshot({ ...snapshot(), memos: [{ ...memo, ...patch }] }))
+ }
+})
+test('update requests carry marker fields and clear nullable ones with empty strings', () => {
+ const op: any = { kind: 'update', memoId: id, baseVersion: '1', payload: { ...memo, pinned: true, todayOn: '2026-12-29', remindAt: null, attachments: [] } }
+ const body: any = makeRequest(op, []).body
+ assert.equal(body.pinned, true)
+ assert.equal(body.todayOn, '2026-12-29')
+ assert.equal(body.remindAt, '')
+})

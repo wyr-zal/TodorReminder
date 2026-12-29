@@ -35,6 +35,7 @@ interface MemoState {
   filter: StatusFilter
   priorityFilter: Priority | 'all'
   tagFilter: string | null
+  todayFilter: boolean
   tagSort: TagSortMode
   sortOrder: MemoSortOrder
   isSearchOpen: boolean
@@ -51,6 +52,7 @@ interface MemoState {
   setFilter: (filter: StatusFilter) => void
   setPriorityFilter: (priority: Priority | 'all') => void
   setTagFilter: (tag: string | null) => void
+  setTodayFilter: (enabled: boolean) => void
   setTagSort: (mode: TagSortMode) => void
   setSortOrder: (order: MemoSortOrder) => void
   openSearch: () => void
@@ -64,6 +66,7 @@ export const useMemoStore = create<MemoState>((set, get) => ({
   filter: getSavedStatusFilter(),
   priorityFilter: 'all',
   tagFilter: null,
+  todayFilter: false,
   tagSort: getSavedTagSort(),
   sortOrder: getSavedSortOrder(),
   isSearchOpen: false,
@@ -93,6 +96,9 @@ export const useMemoStore = create<MemoState>((set, get) => ({
       status: 'not_started',
       attachments: [],
       tags: normalizedTags,
+      pinned: false,
+      todayOn: null,
+      remindAt: null,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
@@ -119,6 +125,9 @@ export const useMemoStore = create<MemoState>((set, get) => ({
       status: 'not_started',
       attachments: imageFilenames,
       tags: normalizedTags,
+      pinned: false,
+      todayOn: null,
+      remindAt: null,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
@@ -196,6 +205,9 @@ export const useMemoStore = create<MemoState>((set, get) => ({
   setPriorityFilter: (priority: Priority | 'all') => set({ priorityFilter: priority }),
 
   setTagFilter: (tag: string | null) => set({ tagFilter: tag }),
+
+  // 今日筛选为会话态，不持久化，重启回到全部
+  setTodayFilter: (enabled: boolean) => set({ todayFilter: enabled }),
 
   setTagSort: (mode: TagSortMode) => {
     localStorage.setItem(TAG_SORT_KEY, mode)
