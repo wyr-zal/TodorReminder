@@ -128,6 +128,13 @@ kbd { font: 12px/19px "Cascadia Mono", monospace; text-align: center; width: 20p
 .completed .row-title { text-decoration: line-through; color: var(--muted); font-weight: normal; }
 .row-title, .row-preview { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .row-preview { font-size: 13px; margin-top: 6px; color: var(--muted); }
+.row-expand { display: block; margin-top: 4px; padding: 0 2px; min-height: 22px; color: var(--accent-strong); font-size: 12.5px; line-height: 22px; font-weight: 600; text-align: left; }
+.row-expand:hover { text-decoration: underline; }
+.row-expand[hidden] { display: none; }
+.note-row.expanded .row-line { align-items: flex-start; }
+.note-row.expanded .row-line time { padding-top: 3px; }
+.note-row.expanded .row-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.note-row.expanded .row-preview { white-space: pre-wrap; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.65; }
 .row-thumbs { display: flex; align-items: center; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
 .row-thumb { width: 60px; height: 60px; padding: 0; border-radius: 9px; overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); flex: none; display: block; }
 .row-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -222,9 +229,13 @@ kbd { font: 12px/19px "Cascadia Mono", monospace; text-align: center; width: 20p
   .inbox-line h2 { font-size: 20px; }
   .inbox-head { padding: calc(14px + var(--safe-top)) 17px 6px; }
   .inbox-scroll { padding-bottom: calc(72px + var(--safe-bottom)); }
-  .quick-tags { display: flex; padding: 10px 0 7px; gap: 6px; overflow: auto; scrollbar-width: none; }
-  .quick-tags button { flex: none; background: var(--surface-2); padding: 0 10px; height: 32px; color: var(--subtle); border-radius: 8px; font-size: 13px; }
+  .quick-tags { display: flex; flex-direction: column; padding: 9px 0 6px; gap: 6px; overflow: visible; }
+  .quick-row { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .quick-row::-webkit-scrollbar { display: none; }
+  .quick-caption { flex: none; color: var(--muted); font-size: 12px; line-height: 30px; padding: 0 1px 0 2px; }
+  .quick-tags button { flex: none; background: var(--surface-2); padding: 0 10px; height: 30px; color: var(--subtle); border-radius: 8px; font-size: 13px; }
   .quick-tags [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+  .quick-tags .quick-today[aria-pressed="true"] { background: var(--warn); color: #fff; }
   .list { padding-inline: 8px; }
   #add-small { position: absolute; bottom: calc(20px + var(--safe-bottom)); right: 19px; background: var(--primary); color: white; width: 52px; height: 52px; border-radius: 17px; box-shadow: 0 6px 15px #12382533; }
   #add-small svg { width: 25px; height: 25px; }
@@ -242,6 +253,7 @@ kbd { font: 12px/19px "Cascadia Mono", monospace; text-align: center; width: 20p
   .note-row[aria-current]:hover, .note-row:hover { border-color: transparent; background: var(--surface); }
   .row-title { font-size: 16px; }
   .row-preview { font-size: 14px; }
+  .row-expand { min-height: 32px; margin: 2px 0 -2px -4px; padding: 0 4px; font-size: 13px; }
   .row-thumb { width: 68px; height: 68px; }
   .row-thumbs .row-thumb:only-child { width: 112px; height: 84px; }
   .row-meta { gap: 8px; }

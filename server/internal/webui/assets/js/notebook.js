@@ -41,6 +41,35 @@ export function tagButton(tag, active) {
   return `<button class="${active === undefined ? 'tag' : 'chip'}" type="button" data-action="tag" data-tag="${escapeHtml(tag)}" ${selected}>${icon(glyph)}<span>${escapeHtml(tag)}</span></button>`;
 }
 
+const expandedIds = new Set();
+
+function isClipped(el) {
+  return Boolean(el) && el.scrollWidth > el.clientWidth + 1;
+}
+
+// 列表行展开态：内容被截断时才显示「展开全文」，展开后可看完整标题与正文。
+function applyRowState(row) {
+  const expanded = expandedIds.has(row.dataset.id);
+  row.classList.toggle('expanded', expanded);
+  const button = row.querySelector('.row-expand');
+  if (!button) return;
+  button.textContent = expanded ? '收起' : '展开全文';
+  button.setAttribute('aria-expanded', String(expanded));
+  button.hidden = expanded ? false : !(isClipped(row.querySelector('.row-title')) || isClipped(row.querySelector('.row-preview')));
+}
+
+function refreshRows() {
+  for (const row of document.querySelectorAll('#list .note-row')) applyRowState(row);
+}
+
+export function toggleExpand(id) {
+  if (!id) return;
+  if (expandedIds.has(id)) expandedIds.delete(id);
+  else expandedIds.add(id);
+  const row = [...document.querySelectorAll('#list .note-row')].find((item) => item.dataset.id === id);
+  if (row) applyRowState(row);
+}
+
 export function rowHTML(memo, query, circle) {
   const { title, body, report } = noteParts(memo);
   const created = memo.status === 'completed' && memo.completedAt ? memo.completedAt : memo.updatedAt;
@@ -49,7 +78,8 @@ export function rowHTML(memo, query, circle) {
   const tags = (memo.tags || []).slice(0, 2).map((tag) => tagButton(tag)).join('');
   const overdue = memo.remindAt && Date.parse(memo.remindAt) <= Date.now() && memo.status !== 'completed';
   const today = isMarkedToday(memo.todayOn);
-  return `<article class="memo note-row ${memo.status}" data-id="${escapeHtml(memo.id)}" data-action="select">
+  const expanded = expandedIds.has(memo.id);
+  return `<article class="memo note-row ${memo.status}${expanded ? ' expanded' : ''}" data-id="${escapeHtml(memo.id)}" data-action="select">
     ${circle}
     <div class="memo-body">
       <div class="row-line">
@@ -57,6 +87,7 @@ export function rowHTML(memo, query, circle) {
         <time datetime="${escapeHtml(created)}">${escapeHtml(moment)}</time>
       </div>
       ${preview ? `<div class="row-preview">${highlight(preview, query)}</div>` : ''}
+      <button class="row-expand" type="button" data-action="expand" aria-expanded="${expanded}"${expanded ? '' : ' hidden'}>${expanded ? '收起' : '展开全文'}</button>
       ${rowThumbs(memo)}
       <div class="row-meta">${tags}
         ${report ? `<span class="row-state">${escapeHtml(report.label)}</span>` : ''}
@@ -95,6 +126,7 @@ export function setupNotebook(state, detailHTML) {
 
   function back() {
     app.classList.remove('reading');
+    refreshRows();
     const row = byId('list').querySelector('[aria-current="true"] .row-title');
     row?.focus({ preventScroll: true });
   }
@@ -102,9 +134,16 @@ export function setupNotebook(state, detailHTML) {
   function resize() {
     toggleNav(false, false);
     if (!single.matches) app.classList.remove('reading');
+    refreshRows();
   }
   narrow.addEventListener('change', resize);
   single.addEventListener('change', resize);
+  let resizeFrame = 0;
+  window.addEventListener('resize', () => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(refreshRows);
+  });
+  if (document.fonts?.ready) document.fonts.ready.then(() => refreshRows());
   resize();
   navButton.addEventListener('click', () => toggleNav(true));
   byId('rail-veil').addEventListener('click', () => toggleNav(false));
@@ -167,11 +206,23 @@ export function setupNotebook(state, detailHTML) {
     previousFilters = filters;
     const label = STATUS_LABELS[state.status] || '全部待办';
     byId('list-title').textContent = state.todayOnly ? (state.status === 'all' ? '今日待办' : `今日 · ${label}`) : label;
-    byId('quick-tags').innerHTML = [...rail.querySelectorAll('.chip')].map((button, index) => {
+    const chips = [...rail.querySelectorAll('.chip')];
+    const statusQuick = [];
+    const tagQuick = [];
+    chips.forEach((button, index) => {
       const pressed = button.getAttribute('aria-pressed');
       const title = button.dataset.tag ? `#${button.dataset.tag}` : button.dataset.today ? '今日' : (STATUS_LABELS[button.dataset.status] || '全部');
-      return `<button type="button" data-quick="${index}" aria-pressed="${pressed}">${escapeHtml(title)}</button>`;
-    }).join('');
+      const todayClass = button.classList.contains('chip-today') ? ' class="quick-today"' : '';
+      const item = `<button type="button" data-quick="${index}" aria-pressed="${pressed}"${todayClass}>${escapeHtml(title)}</button>`;
+      if (button.closest('#tag-chips')) tagQuick.push(item);
+      else statusQuick.push(item);
+    });
+    byId('quick-tags').innerHTML =
+      `<div class="quick-row" role="group" aria-label="状态筛选">${statusQuick.join('')}</div>` +
+      (tagQuick.length
+        ? `<div class="quick-row quick-tag-row" role="group" aria-label="标签筛选"><span class="quick-caption" aria-hidden="true">标签</span>${tagQuick.join('')}</div>`
+        : '');
+    refreshRows();
     const rows = [...byId('list').querySelectorAll('.note-row')];
     const active = rows.find((row) => row.dataset.id === selectedId);
     if (!active) app.classList.remove('reading');

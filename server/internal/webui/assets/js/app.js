@@ -16,7 +16,7 @@ import {
   topTags
 } from './util.js';
 import { attachmentsEditor, composerHTML, detailHTML, listHTML, trashHTML } from './views.js';
-import { setupNotebook, tagButton } from './notebook.js';
+import { setupNotebook, tagButton, toggleExpand } from './notebook.js';
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -1007,6 +1007,9 @@ function bindEvents() {
         state.limit = PAGE_SIZE;
         render();
         notebook.back();
+        break;
+      case 'expand':
+        toggleExpand(memo.id);
         break;
       case 'select':
         notebook.select(memo, true);
