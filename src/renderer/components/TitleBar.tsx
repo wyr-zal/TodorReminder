@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { useWindowStore } from '../store/windowStore'
+import { useMemoStore } from '../store/memoStore'
 import SyncSettings from './SyncSettings'
 import TrashBin from './TrashBin'
 
 function TitleBar() {
   const { isPinned, togglePin } = useWindowStore()
+  const { todayFilter, setTodayFilter } = useMemoStore()
   const [showSyncSettings, setShowSyncSettings] = useState(false)
   const [showTrashBin, setShowTrashBin] = useState(false)
 
@@ -27,6 +29,22 @@ function TitleBar() {
 
         {/* 工具按钮组 */}
         <div className="no-drag flex items-center gap-0.5">
+          {/* 今日待办筛选（会话态，不持久化） */}
+          <button
+            onClick={() => setTodayFilter(!todayFilter)}
+            className={`p-1.5 rounded-md hover:bg-slate-100 transition-colors cursor-pointer ${
+              todayFilter ? 'text-amber-500' : 'text-slate-400 hover:text-slate-700'
+            }`}
+            title={todayFilter ? '显示全部待办' : '只看今日待办'}
+            aria-label={todayFilter ? '显示全部待办' : '只看今日待办'}
+            aria-pressed={todayFilter}
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill={todayFilter ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M6 18l-1.4 1.4M19.4 4.6L18 6" />
+            </svg>
+          </button>
+
           {/* 回收站 */}
           <button
             onClick={() => setShowTrashBin(true)}
